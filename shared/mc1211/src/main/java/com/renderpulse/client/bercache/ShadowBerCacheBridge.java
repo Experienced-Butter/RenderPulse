@@ -1,0 +1,203 @@
+package com.renderpulse.client.bercache;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferUploader;
+import com.mojang.blaze3d.vertex.VertexBuffer;
+import com.renderpulse.platform.RenderPulsePlatform;
+import com.renderpulse.config.RenderPulseConfigData;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import org.joml.Matrix4f;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Reuses main-pass compiled static BER GPU VBO sections inside Oculus/Iris Shadow Pass,
+ * eliminating duplicate Java BER overhead while keeping accurate machine/pipe shadows.
+ */
+public final class ShadowBerCacheBridge {
+
+    private static final List<CachedBerSection> SHADOW_ACTIVE_SECTIONS = new ArrayList<>();
+
+    private static long shadowFrame = 0L;
+    private static boolean shadowPassActive = false;
+    private static boolean shadowOnlyLight = false;
+    private static boolean shadowDisabledOnError = false;
+    private static double shadowCamX = 0.0;
+    private static double shadowCamY = 0.0;
+    private static double shadowCamZ = 0.0;
+
+    private static int frameShadowHits = 0;
+    private static int frameShadowOpaqueDraws = 0;
+    private static int frameShadowTransDraws = 0;
+
+    private static volatile boolean lastShadowPassActive = false;
+    private static volatile double lastShadowTotalMs = 0.0;
+    private static volatile double lastShadowBerMs = 0.0;
+    private static volatile int lastShadowCachedHits = 0;
+    private static volatile int lastShadowDrawCalls = 0;
+    private static volatile int lastShadowSectionsDrawn = 0;
+    private static volatile int lastShadowRenderedBers = 0;
+    private static volatile int lastShadowRenderedEntities = 0;
+
+    private ShadowBerCacheBridge() {}
+
+    public static boolean isEnabled() {
+        return !shadowDisabledOnError
+                && BerMeshCacheManager.isActive()
+                && RenderPulseConfigData.enableShadowBerMeshCache;
+    }
+
+    public static void onShadowPassStart() {
+        shadowFrame++;
+        shadowPassActive = true;
+        shadowOnlyLight = false;
+        frameShadowHits = 0;
+        frameShadowOpaqueDraws = 0;
+        frameShadowTransDraws = 0;
+        SHADOW_ACTIVE_SECTIONS.clear();
+    }
+
+    public static void beginShadowBlockEntities(double camX, double camY, double camZ, boolean onlyLight) {
+        shadowCamX = camX;
+        shadowCamY = camY;
+        shadowCamZ = camZ;
+        shadowOnlyLight = onlyLight;
+    }
+
+    public static boolean tryHandleShadowCached(BlockEntity be, float partialTick) {
+        if (!shadowPassActive || shadowOnlyLight || !isEnabled()) {
+            return false;
+        }
+        CachedBerSection sec = BerMeshCacheManager.lookupStaticSectionForShadow(be, partialTick);
+        if (sec == null) {
+            return false;
+        }
+        if (sec.lastShadowActiveFrame != shadowFrame) {
+            sec.lastShadowActiveFrame = shadowFrame;
+            SHADOW_ACTIVE_SECTIONS.add(sec);
+        }
+        frameShadowHits++;
+        return true;
+    }
+
+    public static void drawShadowCached(Matrix4f shadowModelView, Matrix4f shadowProjection, boolean transparentPass) {
+        if (!shadowPassActive || shadowOnlyLight || !isEnabled()
+                || shadowModelView == null || shadowProjection == null
+                || SHADOW_ACTIVE_SECTIONS.isEmpty()) {
+            return;
+        }
+
+        Map<RenderType, List<CachedBerSection>> buckets = new LinkedHashMap<>();
+        for (int i = 0; i < SHADOW_ACTIVE_SECTIONS.size(); i++) {
+            CachedBerSection sec = SHADOW_ACTIVE_SECTIONS.get(i);
+            for (RenderType rt : sec.getCompiledVbos().keySet()) {
+                if (BerCaptureSource.isTransparentRenderType(rt) == transparentPass) {
+                    buckets.computeIfAbsent(rt, k -> new ArrayList<>()).add(sec);
+                }
+            }
+        }
+        if (buckets.isEmpty()) {
+            return;
+        }
+
+        Matrix4f mv = new Matrix4f();
+        int drawCalls = 0;
+        try {
+            BufferUploader.reset();
+            for (Map.Entry<RenderType, List<CachedBerSection>> e : buckets.entrySet()) {
+                RenderType rt = e.getKey();
+                List<CachedBerSection> list = e.getValue();
+                rt.setupRenderState();
+                // Preserve Oculus Shadow Pass disabled backface culling across RenderType state setup/clear
+                RenderSystem.disableCull();
+                try {
+                    ShaderInstance shader = RenderSystem.getShader();
+                    if (shader != null) {
+                        for (int i = 0; i < list.size(); i++) {
+                            CachedBerSection sec = list.get(i);
+                            VertexBuffer vbo = sec.getCompiledVbos().get(rt);
+                            if (vbo == null || vbo.isInvalid()) {
+                                continue;
+                            }
+                            mv.set(shadowModelView).translate(
+                                    (float) (sec.originX - shadowCamX),
+                                    (float) (sec.originY - shadowCamY),
+                                    (float) (sec.originZ - shadowCamZ)
+                            );
+                            vbo.bind();
+                            vbo.drawWithShader(mv, shadowProjection, shader);
+                            VertexBuffer.unbind();
+                            drawCalls++;
+                        }
+                    }
+                } finally {
+                    rt.clearRenderState();
+                    RenderSystem.disableCull();
+                }
+            }
+            if (transparentPass) {
+                frameShadowTransDraws += drawCalls;
+            } else {
+                frameShadowOpaqueDraws += drawCalls;
+            }
+        } catch (Throwable t) {
+            RenderPulsePlatform.LOGGER.error("Shadow Pass BER VBO Cache draw failed; disabling shadow cache.", t);
+            shadowDisabledOnError = true;
+            SHADOW_ACTIVE_SECTIONS.clear();
+        } finally {
+            BufferUploader.reset();
+        }
+    }
+
+    public static void onShadowPassEnd(double totalMs, double berMs, int renderedBers, int renderedEntities) {
+        shadowPassActive = false;
+        lastShadowTotalMs = (lastShadowTotalMs <= 0.0) ? totalMs : (0.85 * lastShadowTotalMs + 0.15 * totalMs);
+        lastShadowBerMs = (lastShadowBerMs <= 0.0) ? berMs : (0.85 * lastShadowBerMs + 0.15 * berMs);
+        lastShadowPassActive = true;
+        lastShadowCachedHits = frameShadowHits;
+        lastShadowDrawCalls = frameShadowOpaqueDraws + frameShadowTransDraws;
+        lastShadowSectionsDrawn = SHADOW_ACTIVE_SECTIONS.size();
+        lastShadowRenderedBers = Math.max(0, renderedBers - frameShadowHits);
+        lastShadowRenderedEntities = renderedEntities;
+        SHADOW_ACTIVE_SECTIONS.clear();
+    }
+
+    public static void clearTelemetryWhenNoShaders() {
+        SHADOW_ACTIVE_SECTIONS.clear();
+        shadowPassActive = false;
+        lastShadowPassActive = false;
+        lastShadowTotalMs = 0.0;
+        lastShadowBerMs = 0.0;
+        lastShadowCachedHits = 0;
+        lastShadowDrawCalls = 0;
+        lastShadowSectionsDrawn = 0;
+        lastShadowRenderedBers = 0;
+        lastShadowRenderedEntities = 0;
+    }
+
+    public static void resetOnInvalidate() {
+        clearTelemetryWhenNoShaders();
+        frameShadowHits = 0;
+        frameShadowOpaqueDraws = 0;
+        frameShadowTransDraws = 0;
+    }
+
+    public static void resetErrorFlag() {
+        shadowDisabledOnError = false;
+    }
+
+    public static boolean isLastShadowPassActive() { return lastShadowPassActive; }
+    public static boolean isShadowDisabledOnError() { return shadowDisabledOnError; }
+    public static double getLastShadowTotalMs() { return lastShadowTotalMs; }
+    public static double getLastShadowBerMs() { return lastShadowBerMs; }
+    public static int getLastShadowCachedHits() { return lastShadowCachedHits; }
+    public static int getLastShadowDrawCalls() { return lastShadowDrawCalls; }
+    public static int getLastShadowSectionsDrawn() { return lastShadowSectionsDrawn; }
+    public static int getLastShadowRenderedBers() { return lastShadowRenderedBers; }
+    public static int getLastShadowRenderedEntities() { return lastShadowRenderedEntities; }
+}

@@ -1,0 +1,420 @@
+package com.renderpulse.client;
+
+import com.renderpulse.config.RenderPulseConfigData;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.util.IdentityHashMap;
+import java.util.List;
+
+/**
+ * Evaluates whether a BlockEntity's dynamic renderer (BER) should be skipped
+ * based on smart pipe/detail/global distance tiers, screen-space footprint,
+ * frustum visibility, and universal Oculus/Iris shadow-pass culling.
+ */
+public final class BerCullingHelper {
+
+    public enum Decision {
+        RENDER_FULL,
+        RENDER_PROXY,
+        CULL
+    }
+
+    private enum Category {
+        NEVER_CULL,
+        PIPE,
+        DETAIL,
+        DEFAULT
+    }
+
+    private static final String[] PIPE_PREFIXES = {
+            "mekanism:basic_universal_cable",
+            "mekanism:advanced_universal_cable",
+            "mekanism:elite_universal_cable",
+            "mekanism:ultimate_universal_cable",
+            "mekanism:basic_pressurized_tube",
+            "mekanism:advanced_pressurized_tube",
+            "mekanism:elite_pressurized_tube",
+            "mekanism:ultimate_pressurized_tube",
+            "mekanism:basic_mechanical_pipe",
+            "mekanism:advanced_mechanical_pipe",
+            "mekanism:elite_mechanical_pipe",
+            "mekanism:ultimate_mechanical_pipe",
+            "mekanism:basic_logistical_transporter",
+            "mekanism:advanced_logistical_transporter",
+            "mekanism:elite_logistical_transporter",
+            "mekanism:ultimate_logistical_transporter",
+            "mekanism:basic_thermodynamic_conductor",
+            "mekanism:advanced_thermodynamic_conductor",
+            "mekanism:elite_thermodynamic_conductor",
+            "mekanism:ultimate_thermodynamic_conductor",
+            "pipez:",
+            "laserio:",
+            "enderio:conduit",
+            "ae2:cable_bus",
+            "xnet:",
+            "refinedstorage:cable",
+            "integrateddynamics:cable"
+    };
+
+    private static final String[] BUILTIN_NO_MODEL_PREFIXES = {
+            "minecraft:chest",
+            "minecraft:trapped_chest",
+            "minecraft:ender_chest",
+            "minecraft:shulker_box",
+            "minecraft:bed",
+            "minecraft:skull",
+            "minecraft:banner",
+            "minecraft:bell",
+            "minecraft:conduit",
+            "minecraft:decorated_pot",
+            "minecraft:mob_spawner",
+            "lootr:",
+            "ironchest:",
+            "sophisticatedstorage:",
+            "draconicevolution:io_crystal"
+    };
+
+    private static final IdentityHashMap<BlockEntityType<?>, Category> CATEGORY_CACHE = new IdentityHashMap<>();
+    private static final IdentityHashMap<BlockEntityType<?>, Boolean> PROXY_CACHE = new IdentityHashMap<>();
+
+    private static int lastConfigHash = 0;
+    private static long lastHashCheckMs = 0L;
+    private static volatile Frustum currentFrustum = null;
+
+    // Frame-level cached settings & camera projection scalars (updated once per frame)
+    private static boolean cachedMaster = true;
+    private static boolean cachedBerEnabled = true;
+    private static boolean cachedKeepNoModel = true;
+    private static boolean cachedGlobalFrustum = true;
+    private static boolean cachedShadowCull = true;
+    private static RenderPulseConfigData.ProxyLodMode cachedProxyMode = RenderPulseConfigData.ProxyLodMode.OFF;
+    private static double cachedNearDist = 24.0;
+    private static double cachedNearDistSq = 24.0 * 24.0;
+    private static double cachedPipeDistSq = 14.0 * 14.0;
+    private static double cachedDetailDist = 32.0;
+    private static double cachedDetailDistSq = 32.0 * 32.0;
+    private static double cachedDefaultDist = 48.0;
+    private static double cachedDefaultDistSq = 48.0 * 48.0;
+    private static double cachedGlobalDist = 96.0;
+    private static double cachedGlobalDistSq = 96.0 * 96.0;
+    private static double cachedMinPixels = 6.0;
+    private static int cachedScreenH = 1080;
+    private static double cachedTanHalfFov = Math.tan(Math.toRadians(35.0));
+
+    private BerCullingHelper() {}
+
+    public static void setCurrentFrustum(Frustum frustum) {
+        currentFrustum = frustum;
+    }
+
+    public static Frustum getCurrentFrustum() {
+        return currentFrustum;
+    }
+
+    public static int getCachedScreenH() {
+        return cachedScreenH;
+    }
+
+    public static double getCachedTanHalfFov() {
+        return cachedTanHalfFov;
+    }
+
+    public static void onFrameStart(Minecraft mc) {
+        cachedMaster = RenderPulseConfigData.masterEnabled;
+        cachedBerEnabled = RenderPulseConfigData.enableBerLodCulling;
+        cachedKeepNoModel = RenderPulseConfigData.keepNoModelBers;
+        cachedGlobalFrustum = RenderPulseConfigData.enableGlobalBerFrustumCulling;
+        cachedShadowCull = RenderPulseConfigData.enableShadowPassCulling;
+        cachedProxyMode = RenderPulseConfigData.proxyLodMode;
+
+        double near = RenderPulseConfigData.nearFullDetailDistance;
+        double pipe = RenderPulseConfigData.pipeBerMaxDistance;
+        double detail = RenderPulseConfigData.detailBerMaxDistance;
+        double def = RenderPulseConfigData.defaultBerMaxDistance;
+        double glob = RenderPulseConfigData.globalBerMaxDistance;
+
+        cachedNearDist = near;
+        cachedNearDistSq = near * near;
+        cachedPipeDistSq = pipe * pipe;
+        cachedDetailDist = detail;
+        cachedDetailDistSq = detail * detail;
+        cachedDefaultDist = def;
+        cachedDefaultDistSq = def * def;
+        cachedGlobalDist = glob;
+        cachedGlobalDistSq = glob * glob;
+        cachedMinPixels = RenderPulseConfigData.minScreenSizePixels;
+
+        if (mc != null) {
+            cachedScreenH = Math.max(1, mc.getWindow().getHeight());
+            cachedTanHalfFov = Math.tan(Math.toRadians(mc.options.fov().get() * 0.5));
+        }
+
+        long now = System.currentTimeMillis();
+        if (now - lastHashCheckMs >= 2000L) {
+            lastHashCheckMs = now;
+            syncConfigHash();
+        }
+    }
+
+    public static void invalidateCache() {
+        CATEGORY_CACHE.clear();
+        PROXY_CACHE.clear();
+        lastHashCheckMs = 0L;
+    }
+
+    public static boolean isNeverCull(BlockEntity be) {
+        return getCategory(be.getType()) == Category.NEVER_CULL;
+    }
+
+    private static void syncConfigHash() {
+        List<? extends String> never = RenderPulseConfigData.neverCullIds;
+        List<? extends String> detail = RenderPulseConfigData.detailBerPrefixes;
+        List<? extends String> proxy = RenderPulseConfigData.proxyBoxPrefixes;
+        int hash = (never.hashCode() * 31 + detail.hashCode()) * 31 + proxy.hashCode();
+        if (hash != lastConfigHash) {
+            CATEGORY_CACHE.clear();
+            PROXY_CACHE.clear();
+            lastConfigHash = hash;
+        }
+    }
+
+    private static Category getCategory(BlockEntityType<?> type) {
+        Category cached = CATEGORY_CACHE.get(type);
+        if (cached != null) return cached;
+
+        List<? extends String> never = RenderPulseConfigData.neverCullIds;
+        List<? extends String> detail = RenderPulseConfigData.detailBerPrefixes;
+        String id = RenderPulseProfiler.getTypeId(type);
+        Category result = Category.DEFAULT;
+
+        for (String n : never) {
+            if (!n.isEmpty() && id.equals(n)) {
+                result = Category.NEVER_CULL;
+                break;
+            }
+        }
+        if (result == Category.DEFAULT) {
+            for (String p : PIPE_PREFIXES) {
+                if (id.equals(p) || id.startsWith(p)) {
+                    result = Category.PIPE;
+                    break;
+                }
+            }
+        }
+        if (result == Category.DEFAULT) {
+            for (String prefix : detail) {
+                if (!prefix.isEmpty() && (id.equals(prefix) || id.startsWith(prefix))) {
+                    result = Category.DETAIL;
+                    break;
+                }
+            }
+        }
+        CATEGORY_CACHE.put(type, result);
+        return result;
+    }
+
+    private static boolean isProxyEligible(BlockEntityType<?> type) {
+        Boolean cached = PROXY_CACHE.get(type);
+        if (cached != null) return cached;
+        String id = RenderPulseProfiler.getTypeId(type);
+        boolean res = false;
+        for (String bp : BUILTIN_NO_MODEL_PREFIXES) {
+            if (id.equals(bp) || id.startsWith(bp)) {
+                res = true;
+                break;
+            }
+        }
+        if (!res) {
+            for (String prefix : RenderPulseConfigData.proxyBoxPrefixes) {
+                if (!prefix.isEmpty() && (id.equals(prefix) || id.startsWith(prefix))) {
+                    res = true;
+                    break;
+                }
+            }
+        }
+        PROXY_CACHE.put(type, res);
+        return res;
+    }
+
+    public static <T extends BlockEntity> Decision evaluate(T blockEntity, BlockEntityRenderer<T> renderer, Camera camera) {
+        if (!cachedMaster || !cachedBerEnabled) {
+            return Decision.RENDER_FULL;
+        }
+
+        BlockEntityType<?> type = blockEntity.getType();
+        Category category = getCategory(type);
+        if (category == Category.NEVER_CULL) {
+            return Decision.RENDER_FULL;
+        }
+
+        Vec3 camPos = camera.getPosition();
+        BlockPos pos = blockEntity.getBlockPos();
+        double dx = (pos.getX() + 0.5) - camPos.x;
+        double dy = (pos.getY() + 0.5) - camPos.y;
+        double dz = (pos.getZ() + 0.5) - camPos.z;
+        double distSq = dx * dx + dy * dy + dz * dz;
+
+        boolean shadowPass = OculusCompat.isRenderingShadows();
+        if (shadowPass && cachedShadowCull) {
+            if (category == Category.PIPE) {
+                if (distSq > 36.0) return Decision.CULL; // 6m cap; outer static block hull already casts pipe shadow
+            } else if (category == Category.DETAIL) {
+                if (distSq > 144.0) return Decision.CULL; // 12m cap in shadow maps
+            } else if (isProxyEligible(type)) {
+                if (distSq > 324.0) return Decision.CULL; // 18m cap for chest/crystal shadows
+            } else if (!renderer.shouldRenderOffScreen(blockEntity) && distSq > 1024.0) {
+                AABB b = getRenderBoundingBox(renderer, blockEntity);
+                if (b == null || b.getSize() <= 2.5) {
+                    return Decision.CULL; // 32m cap for small non-offscreen machine shadows
+                }
+            }
+        }
+
+        if (cachedKeepNoModel && isProxyEligible(type)) {
+            return Decision.RENDER_FULL;
+        }
+
+        // Pipes/cables already have full Embeddium outer static hulls; inner core BER only needed close-up
+        if (category == Category.PIPE && distSq > cachedPipeDistSq) {
+            return Decision.CULL;
+        }
+
+        if (distSq <= cachedNearDistSq) {
+            return Decision.RENDER_FULL;
+        }
+
+        boolean isOffscreenRenderer = renderer.shouldRenderOffScreen(blockEntity);
+
+        // Frustum guard for greedy "shouldRenderOffScreen" BERs (disabled during shadow pass)
+        if (isOffscreenRenderer && cachedGlobalFrustum && !shadowPass) {
+            Frustum frustum = currentFrustum;
+            if (frustum != null) {
+                AABB box = getBoundedRenderBox(renderer, blockEntity, pos);
+                if (!frustum.isVisible(box)) {
+                    return Decision.CULL;
+                }
+            }
+        }
+
+        if (distSq > cachedGlobalDistSq) {
+            return Decision.CULL;
+        }
+
+        boolean shouldDowngrade = false;
+        double maxDistSq = isOffscreenRenderer
+                ? cachedGlobalDistSq
+                : (category == Category.DETAIL ? cachedDetailDistSq : cachedDefaultDistSq);
+
+        if (distSq > maxDistSq) {
+            shouldDowngrade = true;
+        }
+
+        if (!shouldDowngrade && !isOffscreenRenderer && cachedMinPixels > 0.0 && cachedTanHalfFov > 0.0) {
+            double dist = Math.sqrt(distSq);
+            double worldHeightAtDist = 2.0 * dist * cachedTanHalfFov;
+            if (worldHeightAtDist > 0.001) {
+                AABB rawBox = getRenderBoundingBox(renderer, blockEntity);
+                double approxSize = 1.0;
+                if (rawBox != null && !Double.isInfinite(rawBox.minX) && !Double.isInfinite(rawBox.maxX)) {
+                    approxSize = Math.max(0.4, Math.min(8.0, rawBox.getSize()));
+                }
+                double projectedPx = (approxSize / worldHeightAtDist) * cachedScreenH;
+                if (projectedPx < cachedMinPixels) {
+                    shouldDowngrade = true;
+                }
+            }
+        }
+
+        if (!shouldDowngrade) {
+            return Decision.RENDER_FULL;
+        }
+        if (cachedProxyMode != RenderPulseConfigData.ProxyLodMode.OFF && isProxyEligible(type)) {
+            return Decision.RENDER_PROXY;
+        }
+        return Decision.CULL;
+    }
+
+    /**
+     * Returns a smooth scale factor [0.05 .. 1.0] in the last 5 blocks before culling
+     * for no-static-model BERs when Proxy LOD is OFF, eliminating sudden pop-out.
+     */
+    public static <T extends BlockEntity> float getSmoothFadeScale(T blockEntity, BlockEntityRenderer<T> renderer, Camera camera) {
+        if (!cachedMaster || !cachedBerEnabled || cachedProxyMode != RenderPulseConfigData.ProxyLodMode.OFF) {
+            return 1.0f;
+        }
+        BlockEntityType<?> type = blockEntity.getType();
+        if (cachedKeepNoModel || !isProxyEligible(type)) {
+            return 1.0f;
+        }
+        Vec3 camPos = camera.getPosition();
+        BlockPos pos = blockEntity.getBlockPos();
+        double dx = (pos.getX() + 0.5) - camPos.x;
+        double dy = (pos.getY() + 0.5) - camPos.y;
+        double dz = (pos.getZ() + 0.5) - camPos.z;
+        double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+        double maxDist = renderer.shouldRenderOffScreen(blockEntity)
+                ? cachedGlobalDist
+                : (getCategory(type) == Category.DETAIL ? cachedDetailDist : cachedDefaultDist);
+
+        double fadeStart = Math.max(cachedNearDist, maxDist - 5.0);
+        if (dist <= fadeStart || maxDist <= fadeStart) {
+            return 1.0f;
+        }
+        double t = Math.max(0.0, Math.min(1.0, (maxDist - dist) / (maxDist - fadeStart)));
+        return (float) (0.05 + 0.95 * t);
+    }
+
+    private static volatile boolean berBoundsChecked = false;
+    private static volatile MethodHandle berRendererBoundsHandle = null;
+
+    @SuppressWarnings("unchecked")
+    public static <T extends BlockEntity> AABB getRenderBoundingBox(BlockEntityRenderer<T> renderer, T be) {
+        if (!berBoundsChecked) {
+            berBoundsChecked = true;
+            try {
+                berRendererBoundsHandle = MethodHandles.publicLookup().unreflect(
+                        BlockEntityRenderer.class.getMethod("getRenderBoundingBox", BlockEntity.class));
+            } catch (Throwable ignored) {
+                berRendererBoundsHandle = null;
+            }
+        }
+        MethodHandle handle = berRendererBoundsHandle;
+        if (handle != null && renderer != null && be != null) {
+            try {
+                Object res = handle.invoke(renderer, be);
+                if (res instanceof AABB aabb) {
+                    return aabb;
+                }
+            } catch (Throwable ignored) {}
+        }
+        return be != null ? new AABB(be.getBlockPos()) : null;
+    }
+
+    public static AABB getRenderBoundingBox(BlockEntity be) {
+        if (be == null) return null;
+        BlockEntityRenderer<BlockEntity> renderer = Minecraft.getInstance().getBlockEntityRenderDispatcher().getRenderer(be);
+        return getRenderBoundingBox(renderer, be);
+    }
+
+    private static <T extends BlockEntity> AABB getBoundedRenderBox(BlockEntityRenderer<T> renderer, T be, BlockPos pos) {
+        AABB raw = getRenderBoundingBox(renderer, be);
+        if (raw == null || Double.isInfinite(raw.minX) || Double.isInfinite(raw.maxX) || raw.getSize() > 48.0) {
+            return new AABB(
+                    pos.getX() - 12.0, pos.getY() - 12.0, pos.getZ() - 12.0,
+                    pos.getX() + 13.0, pos.getY() + 13.0, pos.getZ() + 13.0
+            );
+        }
+        return raw;
+    }
+}

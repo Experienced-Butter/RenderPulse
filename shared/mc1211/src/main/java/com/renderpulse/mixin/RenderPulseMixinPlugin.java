@@ -1,0 +1,64 @@
+package com.renderpulse.mixin;
+
+import org.objectweb.asm.tree.ClassNode;
+import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
+import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
+
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Conditionally activates Sodium 0.6, Iris Shadow Pass, and Xaero Minimap optional mixins (MC 1.21.1).
+ */
+public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
+
+    private boolean sodiumPresent;
+    private boolean sodiumChunkRendererPresent;
+    private boolean irisShadowPresent;
+    private boolean xaeroMinimapPresent;
+
+    @Override
+    public void onLoad(String mixinPackage) {
+        ClassLoader cl = getClass().getClassLoader();
+        sodiumPresent = cl.getResource("net/caffeinemc/mods/sodium/client/render/chunk/RenderSectionManager.class") != null;
+        sodiumChunkRendererPresent = cl.getResource("net/caffeinemc/mods/sodium/client/render/chunk/DefaultChunkRenderer.class") != null;
+        irisShadowPresent = cl.getResource("net/irisshaders/iris/shadows/ShadowRenderer.class") != null;
+        xaeroMinimapPresent = cl.getResource("xaero/common/events/ClientEvents.class") != null;
+    }
+
+    @Override
+    public String getRefMapperConfig() {
+        return null;
+    }
+
+    @Override
+    public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.endsWith("SodiumChunkMixin")) {
+            return sodiumPresent;
+        }
+        if (mixinClassName.endsWith("SodiumHiZMixin")) {
+            return sodiumChunkRendererPresent;
+        }
+        if (mixinClassName.endsWith("OculusShadowRendererMixin")) {
+            return irisShadowPresent;
+        }
+        if (mixinClassName.endsWith("XaeroWaypointsPassthroughMixin")) {
+            return xaeroMinimapPresent;
+        }
+        return true;
+    }
+
+    @Override
+    public void acceptTargets(Set<String> myTargets, Set<String> otherTargets) {}
+
+    @Override
+    public List<String> getMixins() {
+        return null;
+    }
+
+    @Override
+    public void preApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {}
+
+    @Override
+    public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {}
+}

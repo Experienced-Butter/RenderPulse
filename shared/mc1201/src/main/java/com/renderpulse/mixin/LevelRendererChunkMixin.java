@@ -1,0 +1,142 @@
+package com.renderpulse.mixin;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.renderpulse.client.BerCullingHelper;
+import com.renderpulse.client.DenseEntityOptimizer;
+import com.renderpulse.client.FrameBudgetTracker;
+import com.renderpulse.client.RenderPulseProfiler;
+import com.renderpulse.client.bercache.BerMeshCacheManager;
+import com.renderpulse.client.hiz.HiZOcclusionCuller;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.core.SectionPos;
+import org.joml.Matrix4f;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+/**
+ * 1. Exposes the active Frustum to BerCullingHelper and triggers end-of-frame profiler snapshots.
+ * 2. Coalesces rapid non-urgent background chunk section rebuilds while guaranteeing eventual flush
+ *    so block visual states never get stuck out-of-sync.
+ */
+@Mixin(LevelRenderer.class)
+public abstract class LevelRendererChunkMixin {
+
+    @Shadow
+    private Frustum cullingFrustum;
+
+    @Shadow
+    public abstract void setSectionDirty(int x, int y, int z, boolean important);
+
+    @Unique
+    private final Long2LongOpenHashMap renderpulse$lastSectionDirtyMs = new Long2LongOpenHashMap();
+
+    @Unique
+    private final LongOpenHashSet renderpulse$deferredSections = new LongOpenHashSet();
+
+    @Unique
+    private boolean renderpulse$flushingDeferred = false;
+
+    @Inject(method = "renderLevel", at = @At("HEAD"))
+    private void renderpulse$onRenderLevelHead(
+            PoseStack poseStack,
+            float partialTick,
+            long finishNanoTime,
+            boolean renderBlockOutline,
+            Camera camera,
+            GameRenderer gameRenderer,
+            LightTexture lightTexture,
+            Matrix4f projectionMatrix,
+            CallbackInfo ci
+    ) {
+        BerCullingHelper.onFrameStart(Minecraft.getInstance());
+        BerCullingHelper.setCurrentFrustum(this.cullingFrustum);
+        BerMeshCacheManager.onFrameStart();
+        DenseEntityOptimizer.onFrameStart();
+        RenderPulseProfiler.resetEntityTimingDepth();
+        HiZOcclusionCuller.beginFrame(camera, poseStack.last().pose(), projectionMatrix);
+
+        if (!renderpulse$deferredSections.isEmpty() && FrameBudgetTracker.isCachedMasterEnabled()
+                && !FrameBudgetTracker.hadClientTickThisFrame()) {
+            long nowMs = FrameBudgetTracker.getFrameNowMs();
+            long windowMs = FrameBudgetTracker.getCachedCoalesceWindowMs();
+            int budget = 4; // flush at most 4 deferred sections per frame to keep frametimes flat
+            renderpulse$flushingDeferred = true;
+            try {
+                LongIterator it = renderpulse$deferredSections.iterator();
+                while (it.hasNext() && budget > 0) {
+                    long key = it.nextLong();
+                    long lastMs = renderpulse$lastSectionDirtyMs.get(key);
+                    if (nowMs - lastMs >= windowMs) {
+                        it.remove();
+                        renderpulse$lastSectionDirtyMs.put(key, nowMs);
+                        int sx = SectionPos.x(key);
+                        int sy = SectionPos.y(key);
+                        int sz = SectionPos.z(key);
+                        this.setSectionDirty(sx, sy, sz, false);
+                        budget--;
+                    }
+                }
+            } finally {
+                renderpulse$flushingDeferred = false;
+            }
+        }
+    }
+
+    @Inject(method = "renderLevel", at = @At("RETURN"))
+    private void renderpulse$onRenderLevelReturn(
+            PoseStack poseStack,
+            float partialTick,
+            long finishNanoTime,
+            boolean renderBlockOutline,
+            Camera camera,
+            GameRenderer gameRenderer,
+            LightTexture lightTexture,
+            Matrix4f projectionMatrix,
+            CallbackInfo ci
+    ) {
+        RenderPulseProfiler.onFrameEnd();
+    }
+
+    @Inject(method = "setSectionDirty(IIIZ)V", at = @At("HEAD"), cancellable = true)
+    private void renderpulse$onSetSectionDirty(int x, int y, int z, boolean important, CallbackInfo ci) {
+        if (important || renderpulse$flushingDeferred || FrameBudgetTracker.isEmbeddiumPresent()) {
+            return;
+        }
+        if (!FrameBudgetTracker.isCachedMasterEnabled()
+                || !FrameBudgetTracker.isCachedCoalesceEnabled()) {
+            return;
+        }
+
+        int windowMs = FrameBudgetTracker.getCachedCoalesceWindowMs();
+        if (windowMs <= 0) {
+            return;
+        }
+
+        long key = SectionPos.asLong(x, y, z);
+        long nowMs = FrameBudgetTracker.getFrameNowMs();
+        long lastMs = renderpulse$lastSectionDirtyMs.get(key);
+        if (lastMs != 0L && (nowMs - lastMs) < windowMs) {
+            renderpulse$deferredSections.add(key);
+            RenderPulseProfiler.recordChunkCoalesced();
+            ci.cancel();
+            return;
+        }
+
+        renderpulse$lastSectionDirtyMs.put(key, nowMs);
+        if (renderpulse$lastSectionDirtyMs.size() > 4096) {
+            renderpulse$lastSectionDirtyMs.clear();
+        }
+    }
+}

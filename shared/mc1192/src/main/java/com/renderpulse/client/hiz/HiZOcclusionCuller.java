@@ -1,0 +1,705 @@
+package com.renderpulse.client.hiz;
+
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferUploader;
+import com.renderpulse.platform.RenderPulsePlatform;
+import com.renderpulse.client.OculusCompat;
+import com.renderpulse.config.RenderPulseConfigData;
+import it.unimi.dsi.fastutil.ints.Int2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.phys.AABB;
+import com.mojang.math.Matrix4f;
+import com.mojang.math.Vector3f;
+import net.minecraft.world.phys.Vec3;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.ARBBufferStorage;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL32;
+import org.lwjgl.opengl.GL42;
+import org.lwjgl.opengl.GL43;
+import org.lwjgl.opengl.GL44;
+import org.lwjgl.opengl.GLCapabilities;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+
+/**
+ * OpenGL 4.3+ Compute Shader Hi-Z 2.0 Depth Pyramid Occlusion Culler:
+ * Builds a conservative 512x512 mipmapped max-depth pyramid AFTER BlockEntities & cached VBOs
+ * render so dense industrial machines & chests occlude each other with tight 0.06m AABB bounds,
+ * and harvests results 1 frame later via coherent persistent SSBOs with 0ns CPU stall.
+ */
+public final class HiZOcclusionCuller {
+
+    private static final int HIZ_SIZE = 512;
+    private static final int HIZ_MIPS = 10; // 512..1
+    private static final int MAX_OBJECTS = 12288;
+    private static final int MAX_CHUNK_SUBMISSIONS = 8192;
+    private static final int SLOTS = 3;
+    private static final float AABB_INFLATE = 0.06f;
+    private static final float CHUNK_AABB_INFLATE = 0.5f;
+
+    private static final long[][] SLOT_KEYS = new long[SLOTS][MAX_OBJECTS];
+    private static final byte[][] SLOT_KINDS = new byte[SLOTS][MAX_OBJECTS]; // 0 = BER, 1 = Entity, 2 = ChunkSection
+    private static final int[] SLOT_COUNTS = new int[SLOTS];
+    private static final long[] FENCES = new long[SLOTS];
+    private static final double[] SLOT_CAM_X = new double[SLOTS];
+    private static final double[] SLOT_CAM_Y = new double[SLOTS];
+    private static final double[] SLOT_CAM_Z = new double[SLOTS];
+    private static final float[] SLOT_LOOK_X = new float[SLOTS];
+    private static final float[] SLOT_LOOK_Y = new float[SLOTS];
+    private static final float[] SLOT_LOOK_Z = new float[SLOTS];
+
+    private static final Long2ByteOpenHashMap BER_VIS = new Long2ByteOpenHashMap();
+    private static final Int2ByteOpenHashMap ENT_VIS = new Int2ByteOpenHashMap();
+    private static Long2ByteOpenHashMap chunkStreakFront = new Long2ByteOpenHashMap();
+    private static Long2ByteOpenHashMap chunkStreakBack = new Long2ByteOpenHashMap();
+    private static final LongOpenHashSet SUBMITTED_CHUNKS = new LongOpenHashSet(1024);
+
+    private static int mip0Prog = 0;
+    private static int downsampleProg = 0;
+    private static int occProg = 0;
+    private static int hizTex = 0;
+    private static int aabbSsbo = 0;
+    private static int visSsbo = 0;
+
+    private static FloatBuffer aabbMappedFloats = null;
+    private static IntBuffer visMappedInts = null;
+    private static boolean initialized = false;
+    private static boolean unsupportedOrFailed = false;
+
+    private static int uMip0DepthTex = -1, uMip0DepthSize = -1, uMip0HizSize = -1;
+    private static int uDownDstSize = -1;
+    private static int uOccHizTex = -1, uOccViewProj = -1, uOccCount = -1;
+    private static int uOccInBase = -1, uOccOutBase = -1, uOccHizSize = -1, uOccMaxMip = -1;
+
+    private static final FloatBuffer MAT_BUF = BufferUtils.createFloatBuffer(16);
+    private static final Matrix4f FRAME_VIEW_PROJ = new Matrix4f();
+
+    private static int writeSlot = 0;
+    private static int curCount = 0;
+    private static boolean pyramidReady = false;
+    private static boolean acceptingSubmissions = false;
+    private static boolean allowOcclusionThisFrame = false;
+    private static boolean allowNearChunkOcclusionThisFrame = false;
+    private static boolean allowChunkOcclusionThisFrame = false;
+    private static float frameChunkInflate = CHUNK_AABB_INFLATE;
+
+    private static double frameCamX, frameCamY, frameCamZ;
+    private static float frameLookX, frameLookY, frameLookZ;
+    private static int frameCamSecX, frameCamSecY, frameCamSecZ;
+
+    private static int chunkSubmittedThisFrame = 0;
+    private static int frameTested = 0;
+    private static int frameCulled = 0;
+    private static int frameChunkTested = 0;
+    private static int frameChunkCulled = 0;
+    private static boolean loggedFirstBuild = false;
+    private static volatile int lastTestedCount = 0;
+    private static volatile int lastCulledCount = 0;
+    private static volatile int lastChunkTestedCount = 0;
+    private static volatile int lastChunkCulledCount = 0;
+
+    private static int cachedDepthTexId = 0;
+    private static int cachedDepthW = 0;
+    private static int cachedDepthH = 0;
+    private static int cachedDepthFbo = -1;
+    private static int cachedWinW = -1;
+    private static int cachedWinH = -1;
+    private static int cachedDepthCompareMode = GL11.GL_NONE;
+    private static int depthVerifyCountdown = 0;
+    private static boolean cachedShaderState = false;
+    private static Object cachedLevelRef = null;
+
+    static {
+        BER_VIS.defaultReturnValue((byte) 1);
+        ENT_VIS.defaultReturnValue((byte) 1);
+        chunkStreakFront.defaultReturnValue((byte) 0);
+        chunkStreakBack.defaultReturnValue((byte) 0);
+    }
+
+    private HiZOcclusionCuller() {}
+
+    public static int getLastTestedCount() { return lastTestedCount; }
+    public static int getLastCulledCount() { return lastCulledCount; }
+    public static int getLastChunkTestedCount() { return lastChunkTestedCount; }
+    public static int getLastChunkCulledCount() { return lastChunkCulledCount; }
+    public static boolean isHardwareSupported() { return initialized && !unsupportedOrFailed; }
+    public static boolean isAllowingOcclusionThisFrame() { return allowOcclusionThisFrame; }
+    public static boolean isAllowingChunkOcclusionThisFrame() { return allowChunkOcclusionThisFrame; }
+    public static boolean isUnsupportedOrFailed() { return unsupportedOrFailed; }
+
+    public static boolean isActive() {
+        return !unsupportedOrFailed
+                && RenderPulseConfigData.masterEnabled
+                && RenderPulseConfigData.enableGpuHiZOcclusion
+                && !OculusCompat.isRenderingShadows();
+    }
+
+    public static boolean isChunkHiZActive() {
+        return isActive() && RenderPulseConfigData.enableChunkHiZOcclusion;
+    }
+
+    public static void onAfterBlockEntitiesStage() {
+        onAfterBlockEntities();
+    }
+
+    public static void beginFrame(Camera cam, Matrix4f viewMat, Matrix4f projMat) {
+        lastTestedCount = frameTested;
+        lastCulledCount = frameCulled;
+        lastChunkTestedCount = frameChunkTested;
+        lastChunkCulledCount = frameChunkCulled;
+        frameTested = 0;
+        frameCulled = 0;
+        frameChunkTested = 0;
+        frameChunkCulled = 0;
+        chunkSubmittedThisFrame = 0;
+        SUBMITTED_CHUNKS.clear();
+        acceptingSubmissions = false;
+        pyramidReady = false;
+
+        if (cam == null || !isActive() || !ensureResources()) {
+            allowOcclusionThisFrame = false;
+            allowNearChunkOcclusionThisFrame = false;
+            allowChunkOcclusionThisFrame = false;
+            return;
+        }
+
+        Vec3 camPos = cam.getPosition();
+        Vector3f look = cam.getLookVector();
+        frameCamX = camPos.x;
+        frameCamY = camPos.y;
+        frameCamZ = camPos.z;
+        frameCamSecX = (int) Math.floor(frameCamX) >> 4;
+        frameCamSecY = (int) Math.floor(frameCamY) >> 4;
+        frameCamSecZ = (int) Math.floor(frameCamZ) >> 4;
+        frameLookX = look.x();
+        frameLookY = look.y();
+        frameLookZ = look.z();
+
+        // Harvest most recent finished slot without stalling CPU
+        int harvestSlot = (writeSlot + SLOTS - 1) % SLOTS;
+        if (FENCES[harvestSlot] != 0L) {
+            int res = GL32.glClientWaitSync(FENCES[harvestSlot], 0, 0L);
+            if (res == GL32.GL_ALREADY_SIGNALED || res == GL32.GL_CONDITION_SATISFIED) {
+                harvestSlotResults(harvestSlot);
+                GL32.glDeleteSync(FENCES[harvestSlot]);
+                FENCES[harvestSlot] = 0L;
+            }
+        }
+
+        // Camera motion safety guards against 1-frame pop-in on teleports or sharp snaps
+        double dx = frameCamX - SLOT_CAM_X[harvestSlot];
+        double dy = frameCamY - SLOT_CAM_Y[harvestSlot];
+        double dz = frameCamZ - SLOT_CAM_Z[harvestSlot];
+        double movedSq = dx * dx + dy * dy + dz * dz;
+        float dot = frameLookX * SLOT_LOOK_X[harvestSlot]
+                + frameLookY * SLOT_LOOK_Y[harvestSlot]
+                + frameLookZ * SLOT_LOOK_Z[harvestSlot];
+        allowOcclusionThisFrame = (movedSq <= 2.25) && (dot >= 0.94f);
+        allowNearChunkOcclusionThisFrame = (movedSq <= 0.25) && (dot >= 0.988f);
+        allowChunkOcclusionThisFrame = (movedSq <= 1.44) && (dot >= 0.965f);
+        float moveDist = (float) Math.sqrt(Math.min(movedSq, 4.0));
+        float rotMargin = (dot < 0.998f) ? Math.min(1.0f, (1.0f - Math.max(0.0f, dot)) * 20.0f) : 0.0f;
+        frameChunkInflate = Math.min(1.25f, CHUNK_AABB_INFLATE + moveDist * 0.8f + rotMargin * 0.5f);
+
+        // Guard writeSlot fence before writing new AABBs
+        if (FENCES[writeSlot] != 0L) {
+            int wres = GL32.glClientWaitSync(FENCES[writeSlot], 0, 0L);
+            if (wres != GL32.GL_ALREADY_SIGNALED && wres != GL32.GL_CONDITION_SATISFIED) {
+                return;
+            }
+            GL32.glDeleteSync(FENCES[writeSlot]);
+            FENCES[writeSlot] = 0L;
+        }
+
+        FRAME_VIEW_PROJ.load(projMat);
+        FRAME_VIEW_PROJ.multiply(viewMat);
+        curCount = 0;
+        acceptingSubmissions = true;
+    }
+
+    private static int queryBoundDepthTexture(int fbo) {
+        int type = GL30.glGetFramebufferAttachmentParameteri(
+                GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+        if (type == GL11.GL_TEXTURE) {
+            return GL30.glGetFramebufferAttachmentParameteri(
+                    GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+        }
+        int dsType = GL30.glGetFramebufferAttachmentParameteri(
+                GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+        if (dsType == GL11.GL_TEXTURE) {
+            return GL30.glGetFramebufferAttachmentParameteri(
+                    GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+        }
+        return 0;
+    }
+
+    private static void harvestSlotResults(int slot) {
+        int count = SLOT_COUNTS[slot];
+        if (count <= 0 || visMappedInts == null) return;
+        BER_VIS.clear();
+        ENT_VIS.clear();
+        chunkStreakBack.clear();
+        int base = slot * MAX_OBJECTS;
+        long[] keys = SLOT_KEYS[slot];
+        byte[] kinds = SLOT_KINDS[slot];
+        for (int i = 0; i < count; i++) {
+            byte v = (visMappedInts.get(base + i) != 0) ? (byte) 1 : (byte) 0;
+            byte kind = kinds[i];
+            if (kind == 0) {
+                BER_VIS.put(keys[i], v);
+            } else if (kind == 1) {
+                ENT_VIS.put((int) keys[i], v);
+            } else if (v == 0) {
+                long secKey = keys[i];
+                byte prev = chunkStreakFront.get(secKey);
+                chunkStreakBack.put(secKey, (byte) Math.min(4, prev + 1));
+            }
+        }
+        Long2ByteOpenHashMap tmp = chunkStreakFront;
+        chunkStreakFront = chunkStreakBack;
+        chunkStreakBack = tmp;
+    }
+
+    public static boolean testAndSubmitBer(long posLong, AABB worldAabb) {
+        return testAndSubmit(posLong, (byte) 0, worldAabb);
+    }
+
+    public static boolean testAndSubmitEntity(int entityId, AABB worldAabb) {
+        return testAndSubmit(entityId, (byte) 1, worldAabb);
+    }
+
+    public static boolean testAndSubmitChunkSection(int chunkX, int chunkY, int chunkZ) {
+        if (!acceptingSubmissions || aabbMappedFloats == null || OculusCompat.isRenderingShadows()) {
+            return false;
+        }
+        int cheb = Math.max(Math.abs(chunkX - frameCamSecX),
+                Math.max(Math.abs(chunkY - frameCamSecY), Math.abs(chunkZ - frameCamSecZ)));
+        if (cheb <= 1) {
+            return false;
+        }
+        boolean allowed = (cheb >= 3) ? allowChunkOcclusionThisFrame : allowNearChunkOcclusionThisFrame;
+        int reqStreak = (cheb >= 4) ? 1 : 2;
+        long secKey = SectionPos.asLong(chunkX, chunkY, chunkZ);
+        if (SUBMITTED_CHUNKS.add(secKey)) {
+            frameChunkTested++;
+            if (chunkSubmittedThisFrame < MAX_CHUNK_SUBMISSIONS && curCount < MAX_OBJECTS) {
+                int wx = chunkX << 4;
+                int wy = chunkY << 4;
+                int wz = chunkZ << 4;
+                float inflate = frameChunkInflate;
+                int idx = curCount++;
+                chunkSubmittedThisFrame++;
+                SLOT_KEYS[writeSlot][idx] = secKey;
+                SLOT_KINDS[writeSlot][idx] = (byte) 2;
+                int fBase = (writeSlot * MAX_OBJECTS + idx) * 8;
+                aabbMappedFloats.put(fBase, (float) (wx - frameCamX) - inflate);
+                aabbMappedFloats.put(fBase + 1, (float) (wy - frameCamY) - inflate);
+                aabbMappedFloats.put(fBase + 2, (float) (wz - frameCamZ) - inflate);
+                aabbMappedFloats.put(fBase + 3, 0.0f);
+                aabbMappedFloats.put(fBase + 4, (float) ((wx + 16) - frameCamX) + inflate);
+                aabbMappedFloats.put(fBase + 5, (float) ((wy + 16) - frameCamY) + inflate);
+                aabbMappedFloats.put(fBase + 6, (float) ((wz + 16) - frameCamZ) + inflate);
+                aabbMappedFloats.put(fBase + 7, 0.0f);
+            }
+            boolean culled = allowed && chunkStreakFront.get(secKey) >= reqStreak;
+            if (culled) {
+                frameChunkCulled++;
+            }
+            return culled;
+        }
+        return allowed && chunkStreakFront.get(secKey) >= reqStreak;
+    }
+
+    private static boolean testAndSubmit(long key, byte kind, AABB worldAabb) {
+        if (!acceptingSubmissions || aabbMappedFloats == null) {
+            return false;
+        }
+
+        float minX = (float) (worldAabb.minX - frameCamX) - AABB_INFLATE;
+        float minY = (float) (worldAabb.minY - frameCamY) - AABB_INFLATE;
+        float minZ = (float) (worldAabb.minZ - frameCamZ) - AABB_INFLATE;
+        float maxX = (float) (worldAabb.maxX - frameCamX) + AABB_INFLATE;
+        float maxY = (float) (worldAabb.maxY - frameCamY) + AABB_INFLATE;
+        float maxZ = (float) (worldAabb.maxZ - frameCamZ) + AABB_INFLATE;
+
+        // Always re-submit occluded objects so they reappear immediately when uncovered
+        if (curCount < MAX_OBJECTS) {
+            int idx = curCount++;
+            SLOT_KEYS[writeSlot][idx] = key;
+            SLOT_KINDS[writeSlot][idx] = kind;
+            int fBase = (writeSlot * MAX_OBJECTS + idx) * 8;
+            aabbMappedFloats.put(fBase, minX);
+            aabbMappedFloats.put(fBase + 1, minY);
+            aabbMappedFloats.put(fBase + 2, minZ);
+            aabbMappedFloats.put(fBase + 3, 0.0f);
+            aabbMappedFloats.put(fBase + 4, maxX);
+            aabbMappedFloats.put(fBase + 5, maxY);
+            aabbMappedFloats.put(fBase + 6, maxZ);
+            aabbMappedFloats.put(fBase + 7, 0.0f);
+        }
+
+        frameTested++;
+        if (!allowOcclusionThisFrame) {
+            return false;
+        }
+
+        float cx = (minX + maxX) * 0.5f;
+        float cy = (minY + maxY) * 0.5f;
+        float cz = (minZ + maxZ) * 0.5f;
+        if (cx * cx + cy * cy + cz * cz <= 4.0f) {
+            return false;
+        }
+
+        byte vis = (kind == 0) ? BER_VIS.get(key) : ENT_VIS.get((int) key);
+        if (vis == 0) {
+            frameCulled++;
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean buildHiZPyramid(int depthTexId, int depthW, int depthH, int prevCmpMode) {
+        try {
+            BufferUploader.reset();
+            GlStateManager._glUseProgram(mip0Prog);
+            GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+            GlStateManager._bindTexture(depthTexId);
+            if (prevCmpMode != GL11.GL_NONE) {
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, GL11.GL_NONE);
+            }
+            GL20.glUniform1i(uMip0DepthTex, 0);
+            GL20.glUniform2i(uMip0DepthSize, depthW, depthH);
+            GL20.glUniform1i(uMip0HizSize, HIZ_SIZE);
+            GL42.glBindImageTexture(0, hizTex, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
+
+            int groups = (HIZ_SIZE + 7) / 8;
+            GL43.glDispatchCompute(groups, groups, 1);
+            GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+
+            GlStateManager._glUseProgram(downsampleProg);
+            int size = HIZ_SIZE;
+            for (int mip = 1; mip < HIZ_MIPS; mip++) {
+                size = Math.max(1, size >> 1);
+                GL20.glUniform1i(uDownDstSize, size);
+                GL42.glBindImageTexture(0, hizTex, mip - 1, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+                GL42.glBindImageTexture(1, hizTex, mip, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
+                int g = (size + 7) / 8;
+                GL43.glDispatchCompute(g, g, 1);
+                GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+            }
+
+            GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
+            return true;
+        } catch (Throwable t) {
+            RenderPulsePlatform.LOGGER.error("Hi-Z pyramid compute pass failed; disabling Hi-Z culling.", t);
+            unsupportedOrFailed = true;
+            return false;
+        } finally {
+            if (prevCmpMode != GL11.GL_NONE) {
+                GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+                GlStateManager._bindTexture(depthTexId);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, prevCmpMode);
+            }
+            GL42.glBindImageTexture(0, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+            GL42.glBindImageTexture(1, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+            GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+            GlStateManager._bindTexture(0);
+            GlStateManager._glUseProgram(0);
+            BufferUploader.reset();
+        }
+    }
+
+    public static void onAfterBlockEntities() {
+        acceptingSubmissions = false;
+        if (curCount <= 0 || unsupportedOrFailed || !isActive()) {
+            return;
+        }
+
+        Minecraft mc = Minecraft.getInstance();
+        RenderTarget activeMain = mc.getMainRenderTarget();
+        int winW = (activeMain != null && activeMain.width > 0) ? activeMain.width : mc.getWindow().getWidth();
+        int winH = (activeMain != null && activeMain.height > 0) ? activeMain.height : mc.getWindow().getHeight();
+        boolean shaderNow = OculusCompat.isShaderPackInUse();
+        Object lvl = mc.level;
+
+        if (cachedDepthTexId <= 0 || winW != cachedWinW || winH != cachedWinH
+                || shaderNow != cachedShaderState || lvl != cachedLevelRef || --depthVerifyCountdown <= 0) {
+            int depthTexId = 0;
+            int depthW = 0;
+            int depthH = 0;
+            int cmpMode = GL11.GL_NONE;
+            int curFbo = GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            if (curFbo != 0) {
+                depthTexId = queryBoundDepthTexture(curFbo);
+                if (depthTexId > 0) {
+                    GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+                    GlStateManager._bindTexture(depthTexId);
+                    depthW = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
+                    depthH = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
+                    cmpMode = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE);
+                    GlStateManager._bindTexture(0);
+                }
+            }
+
+            if (depthTexId <= 0 || depthW <= 0 || depthH <= 0) {
+                RenderTarget main = mc.getMainRenderTarget();
+                if (main == null || main.width <= 0 || main.height <= 0 || main.getDepthTextureId() == 0) {
+                    return;
+                }
+                depthTexId = main.getDepthTextureId();
+                depthW = main.width;
+                depthH = main.height;
+                GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+                GlStateManager._bindTexture(depthTexId);
+                cmpMode = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE);
+                GlStateManager._bindTexture(0);
+            }
+
+            cachedDepthTexId = depthTexId;
+            cachedDepthW = depthW;
+            cachedDepthH = depthH;
+            cachedDepthFbo = curFbo;
+            cachedWinW = winW;
+            cachedWinH = winH;
+            cachedShaderState = shaderNow;
+            cachedLevelRef = lvl;
+            cachedDepthCompareMode = cmpMode;
+            depthVerifyCountdown = 120;
+        }
+
+        if (!buildHiZPyramid(cachedDepthTexId, cachedDepthW, cachedDepthH, cachedDepthCompareMode)) {
+            return;
+        }
+        pyramidReady = true;
+        if (!loggedFirstBuild) {
+            loggedFirstBuild = true;
+            RenderPulsePlatform.LOGGER.info("Hi-Z 2.0 Compute Culler active (512x512 full-depth, depthTex={}, {}x{}, FBO={})",
+                    cachedDepthTexId, cachedDepthW, cachedDepthH, cachedDepthFbo);
+        }
+
+        try {
+            BufferUploader.reset();
+            GlStateManager._glUseProgram(occProg);
+            GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+            GlStateManager._bindTexture(hizTex);
+            GL20.glUniform1i(uOccHizTex, 0);
+
+            MAT_BUF.clear();
+            FRAME_VIEW_PROJ.store(MAT_BUF);
+            MAT_BUF.rewind();
+            GL20.glUniformMatrix4fv(uOccViewProj, false, MAT_BUF);
+
+            int baseObj = writeSlot * MAX_OBJECTS;
+            GL20.glUniform1i(uOccCount, curCount);
+            GL20.glUniform1i(uOccInBase, baseObj);
+            GL20.glUniform1i(uOccOutBase, baseObj);
+            GL20.glUniform1i(uOccHizSize, HIZ_SIZE);
+            GL20.glUniform1i(uOccMaxMip, HIZ_MIPS - 1);
+
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, aabbSsbo);
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, visSsbo);
+
+            GL43.glDispatchCompute((curCount + 63) / 64, 1, 1);
+            GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL44.GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT);
+
+            SLOT_COUNTS[writeSlot] = curCount;
+            SLOT_CAM_X[writeSlot] = frameCamX;
+            SLOT_CAM_Y[writeSlot] = frameCamY;
+            SLOT_CAM_Z[writeSlot] = frameCamZ;
+            SLOT_LOOK_X[writeSlot] = frameLookX;
+            SLOT_LOOK_Y[writeSlot] = frameLookY;
+            SLOT_LOOK_Z[writeSlot] = frameLookZ;
+            FENCES[writeSlot] = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            writeSlot = (writeSlot + 1) % SLOTS;
+        } catch (Throwable t) {
+            RenderPulsePlatform.LOGGER.error("Hi-Z occlusion compute dispatch failed; disabling Hi-Z culling.", t);
+            unsupportedOrFailed = true;
+        } finally {
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
+            GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+            GlStateManager._bindTexture(0);
+            GlStateManager._glUseProgram(0);
+            BufferUploader.reset();
+        }
+    }
+
+    private static boolean ensureResources() {
+        if (unsupportedOrFailed) return false;
+        if (initialized) return true;
+        try {
+            GLCapabilities caps = GL.getCapabilities();
+            if (!caps.OpenGL43 || (!caps.OpenGL44 && !caps.GL_ARB_buffer_storage)) {
+                RenderPulsePlatform.LOGGER.info("OpenGL 4.3+ / Persistent SSBO not supported; Hi-Z compute culling disabled.");
+                unsupportedOrFailed = true;
+                return false;
+            }
+
+            mip0Prog = compileComputeProgram(HiZShaders.MIP0_COMP);
+            downsampleProg = compileComputeProgram(HiZShaders.DOWNSAMPLE_COMP);
+            occProg = compileComputeProgram(HiZShaders.OCCLUSION_COMP);
+
+            uMip0DepthTex = GL20.glGetUniformLocation(mip0Prog, "uDepthTex");
+            uMip0DepthSize = GL20.glGetUniformLocation(mip0Prog, "uDepthSize");
+            uMip0HizSize = GL20.glGetUniformLocation(mip0Prog, "uHizSize");
+            uDownDstSize = GL20.glGetUniformLocation(downsampleProg, "uDstSize");
+            uOccHizTex = GL20.glGetUniformLocation(occProg, "uHizTex");
+            uOccViewProj = GL20.glGetUniformLocation(occProg, "uViewProj");
+            uOccCount = GL20.glGetUniformLocation(occProg, "uCount");
+            uOccInBase = GL20.glGetUniformLocation(occProg, "uInBase");
+            uOccOutBase = GL20.glGetUniformLocation(occProg, "uOutBase");
+            uOccHizSize = GL20.glGetUniformLocation(occProg, "uHizSize");
+            uOccMaxMip = GL20.glGetUniformLocation(occProg, "uMaxMip");
+
+            hizTex = GL11.glGenTextures();
+            GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+            GlStateManager._bindTexture(hizTex);
+            GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, HIZ_MIPS, GL30.GL_R32F, HIZ_SIZE, HIZ_SIZE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST_MIPMAP_NEAREST);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+            GlStateManager._bindTexture(0);
+
+            long aabbBytes = (long) SLOTS * MAX_OBJECTS * 32L;
+            int aabbStorageFlags = GL30.GL_MAP_WRITE_BIT | GL44.GL_MAP_PERSISTENT_BIT | GL44.GL_MAP_COHERENT_BIT;
+            aabbSsbo = GlStateManager._glGenBuffers();
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, aabbSsbo);
+            allocImmutable(GL43.GL_SHADER_STORAGE_BUFFER, aabbBytes, aabbStorageFlags, caps.OpenGL44);
+            ByteBuffer ab = GL30.glMapBufferRange(GL43.GL_SHADER_STORAGE_BUFFER, 0L, aabbBytes,
+                    aabbStorageFlags | GL30.GL_MAP_UNSYNCHRONIZED_BIT);
+            if (ab == null) throw new IllegalStateException("Failed to map Hi-Z AABB SSBO");
+            ab.order(ByteOrder.nativeOrder());
+            aabbMappedFloats = ab.asFloatBuffer();
+
+            long visBytes = (long) SLOTS * MAX_OBJECTS * 4L;
+            int visStorageFlags = GL30.GL_MAP_READ_BIT | GL44.GL_MAP_PERSISTENT_BIT | GL44.GL_MAP_COHERENT_BIT;
+            visSsbo = GlStateManager._glGenBuffers();
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, visSsbo);
+            allocImmutable(GL43.GL_SHADER_STORAGE_BUFFER, visBytes, visStorageFlags, caps.OpenGL44);
+            ByteBuffer vb = GL30.glMapBufferRange(GL43.GL_SHADER_STORAGE_BUFFER, 0L, visBytes, visStorageFlags);
+            if (vb == null) throw new IllegalStateException("Failed to map Hi-Z Visibility SSBO");
+            vb.order(ByteOrder.nativeOrder());
+            visMappedInts = vb.asIntBuffer();
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+            BufferUploader.reset();
+
+            initialized = true;
+            return true;
+        } catch (Throwable t) {
+            RenderPulsePlatform.LOGGER.error("Hi-Z Compute Culler init failed; disabling.", t);
+            destroyResources();
+            unsupportedOrFailed = true;
+            return false;
+        }
+    }
+
+    private static void allocImmutable(int target, long bytes, int flags, boolean gl44) {
+        if (gl44) {
+            GL44.glBufferStorage(target, bytes, flags);
+        } else {
+            ARBBufferStorage.glBufferStorage(target, bytes, flags);
+        }
+    }
+
+    public static void invalidateDepthCache() {
+        cachedDepthTexId = 0;
+        depthVerifyCountdown = 0;
+    }
+
+    public static void onLoggingOut() {
+        RenderSystem.recordRenderCall(HiZOcclusionCuller::destroyResources);
+    }
+
+    public static void destroyResources() {
+        acceptingSubmissions = false;
+        pyramidReady = false;
+        allowOcclusionThisFrame = false;
+        allowChunkOcclusionThisFrame = false;
+        BER_VIS.clear();
+        ENT_VIS.clear();
+        chunkStreakFront.clear();
+        chunkStreakBack.clear();
+        SUBMITTED_CHUNKS.clear();
+        for (int i = 0; i < SLOTS; i++) {
+            SLOT_COUNTS[i] = 0;
+            if (FENCES[i] != 0L) {
+                GL32.glDeleteSync(FENCES[i]);
+                FENCES[i] = 0L;
+            }
+        }
+        if (aabbSsbo != 0) {
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, aabbSsbo);
+            GL15.glUnmapBuffer(GL43.GL_SHADER_STORAGE_BUFFER);
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+            GlStateManager._glDeleteBuffers(aabbSsbo);
+            aabbSsbo = 0;
+        }
+        if (visSsbo != 0) {
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, visSsbo);
+            GL15.glUnmapBuffer(GL43.GL_SHADER_STORAGE_BUFFER);
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+            GlStateManager._glDeleteBuffers(visSsbo);
+            visSsbo = 0;
+        }
+        if (hizTex != 0) {
+            GL11.glDeleteTextures(hizTex);
+            hizTex = 0;
+        }
+        if (mip0Prog != 0) { GL20.glDeleteProgram(mip0Prog); mip0Prog = 0; }
+        if (downsampleProg != 0) { GL20.glDeleteProgram(downsampleProg); downsampleProg = 0; }
+        if (occProg != 0) { GL20.glDeleteProgram(occProg); occProg = 0; }
+        aabbMappedFloats = null;
+        visMappedInts = null;
+        initialized = false;
+        loggedFirstBuild = false;
+        lastTestedCount = 0;
+        lastCulledCount = 0;
+        lastChunkTestedCount = 0;
+        lastChunkCulledCount = 0;
+        cachedDepthTexId = 0;
+        cachedDepthW = 0;
+        cachedDepthH = 0;
+        cachedDepthFbo = -1;
+        cachedWinW = -1;
+        cachedWinH = -1;
+        cachedDepthCompareMode = GL11.GL_NONE;
+        depthVerifyCountdown = 0;
+        cachedShaderState = false;
+        cachedLevelRef = null;
+    }
+
+    private static int compileComputeProgram(String src) {
+        int sh = GL20.glCreateShader(GL43.GL_COMPUTE_SHADER);
+        GL20.glShaderSource(sh, src);
+        GL20.glCompileShader(sh);
+        if (GL20.glGetShaderi(sh, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
+            throw new IllegalStateException("Hi-Z compute shader compile failed: " + GL20.glGetShaderInfoLog(sh));
+        }
+        int prog = GL20.glCreateProgram();
+        GL20.glAttachShader(prog, sh);
+        GL20.glLinkProgram(prog);
+        if (GL20.glGetProgrami(prog, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
+            throw new IllegalStateException("Hi-Z compute program link failed: " + GL20.glGetProgramInfoLog(prog));
+        }
+        GL20.glDeleteShader(sh);
+        return prog;
+    }
+}

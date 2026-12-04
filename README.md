@@ -1,0 +1,100 @@
+# RenderPulse v3.0.0
+
+100% client-side visual rendering performance optimizer for late-game Minecraft tech & shader modpacks (**ATM9 / ATM10 / CTI / Create / Mekanism / AE2**).  
+**Zero server TPS, MSPT, machine tick speed, pipe transfer rate, or item pickup side effects.**
+
+100% 纯客户端渲染管线性能优化模组，专为后期科技/光影重型整合包设计，**绝不修改服务端 TPS、MSPT、机器产能、管道流速或物品拾取逻辑**。
+
+---
+
+## Supported Targets / 支持版本矩阵（7 端全覆盖）
+
+| MC Version | Loader | Artifact | Verification Status |
+| :--- | :--- | :--- | :--- |
+| `1.19.2` | Forge | `renderpulse-forge-1.19.2-3.0.0.jar` | Compile & JAR verified (Oculus 1.6.x + Embeddium 0.3.x hooks) |
+| `1.20.1` | Forge | `renderpulse-forge-1.20.1-3.0.0.jar` | Live-verified in ATM9 (`bench_20261203_211852.json`) + Rebuilt v3.0.0 |
+| `1.20.1` | NeoForge | `renderpulse-neoforge-1.20.1-3.0.0.jar` | Compile & JAR verified (1.20.1 Forge-compatible bridge) |
+| `1.20.1` | Fabric | `renderpulse-fabric-1.20.1-3.0.0.jar` | Compile & JAR verified (Fabric API + Mojmap) |
+| `1.21.1` | NeoForge | `renderpulse-neoforge-1.21.1-3.0.0.jar` | Live-verified in ATM10 (`bench_20261203_220256.json`) + Rebuilt v3.0.0 |
+| `1.21.1` | Fabric | `renderpulse-fabric-1.21.1-3.0.0.jar` | Compile & JAR verified (Fabric API + Mojmap) |
+| `1.21.1` | Forge | `renderpulse-forge-1.21.1-3.0.0.jar` | Compile & JAR verified |
+
+### Release Bundles / 按加载器分包下载
+- [`RenderPulse-v3.0.0-Forge.zip`](releases/v3.0.0/RenderPulse-v3.0.0-Forge.zip) — `1.19.2` + `1.20.1` + `1.21.1`
+- [`RenderPulse-v3.0.0-NeoForge.zip`](releases/v3.0.0/RenderPulse-v3.0.0-NeoForge.zip) — `1.20.1` + `1.21.1`
+- [`RenderPulse-v3.0.0-Fabric.zip`](releases/v3.0.0/RenderPulse-v3.0.0-Fabric.zip) — `1.20.1` + `1.21.1`
+- [`SHA256SUMS.txt`](releases/v3.0.0/SHA256SUMS.txt) — SHA-256 checksums for all 7 compiled JARs
+
+---
+
+## Core Pipelines / 核心优化管线
+
+> Detailed technical implementation & GL/Mixin internals: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** (技术实现与架构文档).
+
+1. **Zero-Distance Section-Merged BER GPU VBO Cache**：将静态/低频 `BlockEntityRenderer` 按 `16×16×16` 区块段合并为静态 GPU VBO，自动探测并绕过动态动画与特殊通道方块实体。
+2. **Iris / Oculus Shadow Pass BER VBO Reuse**：在开启光影的阴影渲染通道中直接复用主通道静态 BER VBO，显著压低 Shadow Pass 耗时。
+3. **Hi-Z 2.0 Compute Occlusion (`512×512`) + Terrain Chunk Section Culling**：基于 OpenGL Compute Shader 的全深度 `512×512` 层次深度金字塔，覆盖机器、实体与 Embeddium/Sodium `16×16×16` 地形区块段（含防闪烁保护）。
+4. **GPU Offscreen HUD Cache (`FBO` Compositor)**：对 2D HUD 进行帧率感知离屏缓存与增量刷新，同时以原生帧率实时透传 Xaero 小地图世界路径点与 YSM 纸娃娃，不泛白、不发灰。
+5. **Dense Drop / Mob Cell Deduplication**：仅对同一单元格内超密堆积的同类掉落物、经验球和普通生物做**仅视觉**同屏去重，不按距离盲目隐藏视野内稀疏实体。
+6. **Chunk Rebuild Coalescing & Byte-Budget Pacing**：防抖合并高频方块状态触发的区块网格重建，并以双层字节预算流式平滑上传 GPU。
+7. **GPU Instanced Particles (`glDrawArraysInstanced`) + Spatial Thinning**：纯 GPU 展开公告板粒子并通过空间格限流过密装饰粒子。
+8. **3D-Only Offscreen AMD FSR 1.0 (`EASU + RCAS`) Upscaler** *(默认 `OFF`)*：严格只缩放 3D 世界缓冲，**绝不修改 `Window` 分辨率**，菜单/字体/小地图保持 100% 原生清晰度，兼容 Vanilla 与 Iris/Oculus 光影。
+
+---
+
+## Verified In-Game Benchmarks / 实机跑分实录
+
+- **ATM9 (`Forge 1.20.1`, Shaders ON + 3D FSR1 85%)**: Avg `41.9 → 72.1 FPS` (**+72%**), `1% Low 12.0 → 29.0 FPS` (**2.42×**), `P99 59.7 → 24.3 ms`, Chunk Hi-Z culled `519/925 (56.1%)`, Shadow Pass `7.19 → 1.63 ms`.
+- **ATM10 (`NeoForge 1.21.1`, 400+ mods, Iris Shaders ON, Native Resolution / Upscaler OFF)**: Avg `61.6 → 79.8 / 81.6 FPS` (**+29.5% / +32.4%**), `1% Low 25.7 → 32.8 / 41.2 FPS` (**+60.0%**), `P99 29.1 → 20.1 ms`, BER Java time `2.69 → 0.63 ms` (**-76.6%**).
+
+---
+
+## Controls & Commands / 快捷键与指令
+
+- **`F6`** (configurable): Open RenderPulse interactive settings GUI (with instant hover tooltips).
+- **`F8`** (configurable): Toggle live Profiler Telemetry HUD.
+- `/renderpulse` | `/renderpulse gui` — Open configuration GUI.
+- `/renderpulse preset <balanced|ultra|off>` — Switch presets (`OFF` = vanilla A/B baseline).
+- `/renderpulse upscale <off|85|75|67>` — Toggle 3D-only FSR 1.0 upscaler (`OFF` by default).
+- `/renderpulse bench [seconds]` — Run automated stationary A/B benchmark (`OFF → BALANCED → ULTRA`) and save JSON report to `renderpulse-benchmarks/`.
+- `/renderpulse diag` — Run full pipeline diagnostic & bottleneck verdict and save JSON report.
+- `/renderpulse cache clear` — Invalidate all BER GPU VBO caches for immediate rebuild.
+- `/renderpulse hud` | `/renderpulse status` — Toggle HUD or print single-line live stats.
+
+---
+
+## Repository Layout & Building / 仓库结构与构建
+
+```text
+renderpulse-v3/
+├── .github/                  # GitHub Actions CI + Release automation & Issue templates
+├── docs/
+│   └── ARCHITECTURE.md       # Technical implementation & OpenGL/Mixin architecture guide
+├── releases/
+│   └── v3.0.0/               # Per-loader prebuilt ZIP bundles (Forge / NeoForge / Fabric) + SHA256SUMS.txt
+├── shared/
+│   ├── common/               # Loader-agnostic config store, JSON persistence, shaders, profiler, budget tracker
+│   ├── mc1192/               # MC 1.19.2 shared client pipelines & mixins
+│   ├── mc1201/               # MC 1.20.1 shared client pipelines & mixins
+│   └── mc1211/               # MC 1.21.1 shared client pipelines & mixins
+├── targets/
+│   ├── 1.19.2-forge/
+│   ├── 1.20.1-forge/
+│   ├── 1.20.1-neoforge/
+│   ├── 1.20.1-fabric/
+│   ├── 1.21.1-neoforge/
+│   ├── 1.21.1-fabric/
+│   └── 1.21.1-forge/
+├── scripts/build-all.ps1
+├── CHANGELOG.md
+├── CONTRIBUTING.md
+├── THIRD_PARTY_NOTICES.md
+└── LICENSE (MIT)
+```
+
+Each target builds standalone with Gradle 8.13 (or automatically in GitHub Actions via `.github/workflows/build.yml`):
+- `1.19.2-forge`, `1.20.1-forge`, `1.20.1-neoforge`, `1.20.1-fabric` require **JDK 17**.
+- `1.21.1-neoforge`, `1.21.1-fabric`, `1.21.1-forge` require **JDK 21**.
+- Or run `.\scripts\build-all.ps1` on Windows (`JAVA_HOME_17`, `JAVA_HOME_21`, `GRADLE_EXE` / `PATH`).
+
+License: [MIT](LICENSE) © 2026 JGX — Third-party attributions in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

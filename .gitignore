@@ -1,0 +1,23 @@
+# Gradle & build outputs
+.gradle/
+build/
+**/build/
+**/.gradle/
+out/
+bin/
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Runtime & logs
+run/
+**/run/
+logs/
+*.log
+hs_err_pid*.log
+replay_*.log
+renderpulse-benchmarks/

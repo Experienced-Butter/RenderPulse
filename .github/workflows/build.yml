@@ -1,0 +1,128 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: 1.19.2-forge
+            java: '17'
+            artifact: renderpulse-forge-1.19.2-*.jar
+            loader: forge
+          - target: 1.20.1-forge
+            java: '17'
+            artifact: renderpulse-forge-1.20.1-*.jar
+            loader: forge
+          - target: 1.20.1-neoforge
+            java: '17'
+            artifact: renderpulse-neoforge-1.20.1-*.jar
+            loader: neoforge
+          - target: 1.20.1-fabric
+            java: '17'
+            artifact: renderpulse-fabric-1.20.1-*.jar
+            loader: fabric
+          - target: 1.21.1-neoforge
+            java: '21'
+            artifact: renderpulse-neoforge-1.21.1-*.jar
+            loader: neoforge
+          - target: 1.21.1-fabric
+            java: '21'
+            artifact: renderpulse-fabric-1.21.1-*.jar
+            loader: fabric
+          - target: 1.21.1-forge
+            java: '21'
+            artifact: renderpulse-forge-1.21.1-*.jar
+            loader: forge
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ matrix.java }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ matrix.java }}
+
+      - name: Setup Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: false
+
+      - name: Build ${{ matrix.target }}
+        working-directory: targets/${{ matrix.target }}
+        run: gradle build --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3G
+
+      - name: Stage main JAR
+        shell: bash
+        run: |
+          mkdir -p staged/${{ matrix.loader }}
+          for f in targets/${{ matrix.target }}/build/libs/${{ matrix.artifact }}; do
+            case "$f" in
+              *-sources.jar|*-dev.jar) ;;
+              *) cp "$f" staged/${{ matrix.loader }}/ ;;
+            esac
+          done
+
+      - name: Upload target artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jar-${{ matrix.target }}
+          path: staged/
+
+  release:
+    name: Package Per-Loader Releases
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: downloaded
+
+      - name: Assemble 3 Per-Loader ZIPs and Checksums
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          mkdir -p release_out/{forge,neoforge,fabric}
+          find downloaded -name '*.jar' | while read -r jar; do
+            base=$(basename "$jar")
+            case "$base" in
+              renderpulse-forge-*) cp "$jar" release_out/forge/ ;;
+              renderpulse-neoforge-*) cp "$jar" release_out/neoforge/ ;;
+              renderpulse-fabric-*) cp "$jar" release_out/fabric/ ;;
+            esac
+            cp "$jar" release_out/
+          done
+          (cd release_out && sha256sum *.jar > SHA256SUMS.txt)
+          for loader in forge neoforge fabric; do
+            mkdir -p "release_out/${loader}/docs"
+            cp README.md LICENSE THIRD_PARTY_NOTICES.md release_out/SHA256SUMS.txt "release_out/${loader}/"
+            cp docs/ARCHITECTURE.md "release_out/${loader}/docs/"
+          done
+          (cd release_out/forge && zip -r "../RenderPulse-${TAG}-Forge.zip" .)
+          (cd release_out/neoforge && zip -r "../RenderPulse-${TAG}-NeoForge.zip" .)
+          (cd release_out/fabric && zip -r "../RenderPulse-${TAG}-Fabric.zip" .)
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release_out/*.jar
+            release_out/RenderPulse-*.zip
+            release_out/SHA256SUMS.txt
+          generate_release_notes: true

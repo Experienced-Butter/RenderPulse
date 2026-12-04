@@ -1,0 +1,36 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.renderpulse.mixin",
+  "plugin": "com.renderpulse.mixin.RenderPulseMixinPlugin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "renderpulse.refmap.json",
+  "client": [
+    "BlockEntityRenderDispatcherMixin",
+    "BufferBuilderAccessor",
+    "ClientPacketListenerMixin",
+    "EntityRenderDispatcherMixin",
+    "EmbeddiumChunkMixin",
+    "EmbeddiumHiZMixin",
+    "ForgeGuiCacheMixin",
+    "ForgeGuiCacheTailMixin",
+    "ForgeParticleRenderMixin",
+    "GameRendererUpscaleMixin",
+    "GlStateManagerBlendMixin",
+    "LevelRendererChunkMixin",
+    "LevelRendererLightMixin",
+    "MinecraftGetTargetMixin",
+    "OculusShadowRendererMixin",
+    "ParticleAccessor",
+    "ParticleEngineMixin",
+    "RenderTargetViewportMixin",
+    "SingleQuadParticleMixin",
+    "XaeroWaypointsPassthroughMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "overwrites": {
+    "requireAnnotations": true
+  }
+}

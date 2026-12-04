@@ -1,0 +1,42 @@
+name: Bug Report / 问题反馈
+description: Report a visual glitch, crash, or compatibility issue with RenderPulse
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！为了快速定位渲染问题，请尽量运行 `/renderpulse diag` 并附上 `renderpulse-benchmarks/diag_*.json` 与 `logs/latest.log`。
+  - type: input
+    id: mc_loader
+    attributes:
+      label: Minecraft Version & Mod Loader / MC 版本与加载器
+      placeholder: e.g. 1.21.1 NeoForge 21.1.216 / 1.20.1 Forge 47.4.0 / 1.19.2 Forge 43.4.12
+    validations:
+      required: true
+  - type: input
+    id: rp_version
+    attributes:
+      label: RenderPulse Version / 模组版本
+      placeholder: e.g. 3.0.0
+    validations:
+      required: true
+  - type: input
+    id: env_mods
+    attributes:
+      label: Modpack, Shader Pack & Key Render Mods / 整合包、光影与主要渲染 Mod
+      placeholder: e.g. ATM10, Sodium 0.8.13, Iris 1.8.14 (BSL+Colorwheel), ImmediatelyFast
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the Issue / 问题描述与复现步骤
+      placeholder: What happened? Which option triggered it (e.g. BER Cache, Hi-Z, HUD Cache, 3D FSR1 Upscaler)?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostics & Logs / `/renderpulse diag` JSON 或 `latest.log` 片段
+      render: json

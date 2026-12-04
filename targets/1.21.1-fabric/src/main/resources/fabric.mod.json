@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "renderpulse",
+  "version": "${version}",
+  "name": "RenderPulse",
+  "description": "Client-side visual performance optimizer for heavy tech modpacks (BER GPU VBO Cache, Hi-Z 2.0 compute occlusion, Shadow VBO reuse, HUD FBO cache, GPU particles, and 3D-only FSR 1.0 upscaling). Zero TPS or machine speed impact.",
+  "authors": [
+    "JGX"
+  ],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.renderpulse.RenderPulseFabricMod"
+    ]
+  },
+  "mixins": [
+    "renderpulse.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

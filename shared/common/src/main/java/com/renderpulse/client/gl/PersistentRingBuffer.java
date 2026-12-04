@@ -1,0 +1,191 @@
+package com.renderpulse.client.gl;
+
+import com.mojang.blaze3d.platform.GlStateManager;
+import com.renderpulse.platform.RenderPulsePlatform;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.ARBBufferStorage;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL32;
+import org.lwjgl.opengl.GL44;
+import org.lwjgl.opengl.GLCapabilities;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+
+/**
+ * Triple-buffered OpenGL 4.4 / ARB_buffer_storage persistent-coherent mapped ring buffer
+ * with GLsync fences, eliminating per-frame glBufferData CPU-GPU synchronization stalls.
+ * Cleanly falls back to GL_STREAM_DRAW on legacy drivers/GPUs.
+ */
+public final class PersistentRingBuffer {
+
+    private static final int SLOTS = 3;
+
+    private final int slotSizeBytes;
+    private final long[] fences = new long[SLOTS];
+
+    private int bufferId = 0;
+    private boolean initialized = false;
+    private boolean persistentActive = false;
+    private ByteBuffer mappedBytes = null;
+    private FloatBuffer mappedFloats = null;
+    private FloatBuffer fallbackBuf = null;
+
+    private int currentSlot = 0;
+    private int slotCursorBytes = 0;
+    private boolean frameWrotePersistent = false;
+
+    public PersistentRingBuffer(int slotSizeBytes) {
+        this.slotSizeBytes = (slotSizeBytes + 63) & ~63;
+    }
+
+    public boolean ensureInitialized() {
+        if (initialized) return bufferId != 0;
+        initialized = true;
+        try {
+            bufferId = GlStateManager._glGenBuffers();
+            if (bufferId == 0) {
+                return false;
+            }
+            GLCapabilities caps = GL.getCapabilities();
+            long totalBytes = (long) slotSizeBytes * SLOTS;
+            int prevVbo = GlStateManager._getInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, bufferId);
+
+            if (caps.OpenGL44 || caps.GL_ARB_buffer_storage) {
+                int storageFlags = GL30.GL_MAP_WRITE_BIT
+                        | GL44.GL_MAP_PERSISTENT_BIT
+                        | GL44.GL_MAP_COHERENT_BIT;
+                if (caps.OpenGL44) {
+                    GL44.glBufferStorage(GL15.GL_ARRAY_BUFFER, totalBytes, storageFlags);
+                } else {
+                    ARBBufferStorage.glBufferStorage(GL15.GL_ARRAY_BUFFER, totalBytes, storageFlags);
+                }
+                int mapFlags = GL30.GL_MAP_WRITE_BIT
+                        | GL44.GL_MAP_PERSISTENT_BIT
+                        | GL44.GL_MAP_COHERENT_BIT
+                        | GL30.GL_MAP_UNSYNCHRONIZED_BIT;
+                ByteBuffer mapped = GL30.glMapBufferRange(GL15.GL_ARRAY_BUFFER, 0L, totalBytes, mapFlags);
+                if (mapped != null) {
+                    mapped.order(ByteOrder.nativeOrder());
+                    mappedBytes = mapped;
+                    mappedFloats = mapped.asFloatBuffer();
+                    persistentActive = true;
+                } else {
+                    RenderPulsePlatform.LOGGER.warn("glMapBufferRange returned null; falling back to STREAM_DRAW.");
+                    GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+                    GlStateManager._glDeleteBuffers(bufferId);
+                    bufferId = GlStateManager._glGenBuffers();
+                    GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, bufferId);
+                }
+            }
+
+            if (!persistentActive) {
+                fallbackBuf = BufferUtils.createFloatBuffer(65536);
+            }
+
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, prevVbo);
+            return true;
+        } catch (Throwable t) {
+            RenderPulsePlatform.LOGGER.warn("PersistentRingBuffer initialization error, falling back to STREAM_DRAW: {}", t.getMessage());
+            persistentActive = false;
+            mappedBytes = null;
+            mappedFloats = null;
+            if (bufferId != 0 && fallbackBuf == null) {
+                fallbackBuf = BufferUtils.createFloatBuffer(65536);
+            }
+            return bufferId != 0;
+        }
+    }
+
+    public void beginFrame() {
+        if (!ensureInitialized()) return;
+        currentSlot = (currentSlot + 1) % SLOTS;
+        slotCursorBytes = 0;
+        frameWrotePersistent = false;
+
+        if (persistentActive && fences[currentSlot] != 0L) {
+            GL32.glClientWaitSync(fences[currentSlot], GL32.GL_SYNC_FLUSH_COMMANDS_BIT, 1_000_000_000L);
+            GL32.glDeleteSync(fences[currentSlot]);
+            fences[currentSlot] = 0L;
+        }
+    }
+
+    public long writeFloats(float[] src, int floatCount) {
+        if (floatCount <= 0 || !ensureInitialized()) return -1L;
+
+        int alignedCursor = (slotCursorBytes + 15) & ~15;
+        int byteLen = floatCount * Float.BYTES;
+
+        if (persistentActive && mappedFloats != null && alignedCursor + byteLen <= slotSizeBytes) {
+            long slotBaseBytes = (long) currentSlot * slotSizeBytes;
+            long byteOffset = slotBaseBytes + alignedCursor;
+            int floatIndex = (int) (byteOffset >> 2);
+            mappedFloats.position(floatIndex);
+            mappedFloats.put(src, 0, floatCount);
+            slotCursorBytes = alignedCursor + byteLen;
+            frameWrotePersistent = true;
+            return byteOffset;
+        }
+
+        if (fallbackBuf == null || fallbackBuf.capacity() < floatCount) {
+            int nextCap = fallbackBuf == null ? Math.max(65536, floatCount) : Math.max(floatCount, fallbackBuf.capacity() * 2);
+            fallbackBuf = BufferUtils.createFloatBuffer(nextCap);
+        }
+        fallbackBuf.clear();
+        fallbackBuf.put(src, 0, floatCount);
+        fallbackBuf.flip();
+
+        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, bufferId);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, fallbackBuf, GL15.GL_STREAM_DRAW);
+        return 0L;
+    }
+
+    public void endFrame() {
+        if (!initialized || !persistentActive) return;
+        if (frameWrotePersistent && slotCursorBytes > 0) {
+            if (fences[currentSlot] != 0L) {
+                GL32.glDeleteSync(fences[currentSlot]);
+            }
+            fences[currentSlot] = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        }
+    }
+
+    public int getBufferId() {
+        return bufferId;
+    }
+
+    public boolean isPersistentActive() {
+        return persistentActive;
+    }
+
+    public void destroy() {
+        for (int i = 0; i < SLOTS; i++) {
+            if (fences[i] != 0L) {
+                GL32.glDeleteSync(fences[i]);
+                fences[i] = 0L;
+            }
+        }
+        if (bufferId != 0) {
+            if (persistentActive) {
+                int prevVbo = GlStateManager._getInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+                GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, bufferId);
+                GL15.glUnmapBuffer(GL15.GL_ARRAY_BUFFER);
+                GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, prevVbo);
+            }
+            GlStateManager._glDeleteBuffers(bufferId);
+            bufferId = 0;
+        }
+        mappedBytes = null;
+        mappedFloats = null;
+        fallbackBuf = null;
+        persistentActive = false;
+        initialized = false;
+        currentSlot = 0;
+        slotCursorBytes = 0;
+        frameWrotePersistent = false;
+    }
+}
