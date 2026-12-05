@@ -50,6 +50,10 @@ public abstract class EntityRenderDispatcherMixin {
         if (entity instanceof Player) {
             return;
         }
+        if (com.renderpulse.client.ModCompatRules.isShipyardBlockCoords((int) entity.getX(), (int) entity.getZ())
+                || com.renderpulse.client.SableCompat.isEntityInSubLevel(entity)) {
+            return;
+        }
 
         Camera cam = Minecraft.getInstance().gameRenderer.getMainCamera();
         Vec3 cp = cam != null ? cam.getPosition() : new Vec3(camX, camY, camZ);

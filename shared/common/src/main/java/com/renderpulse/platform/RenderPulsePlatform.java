@@ -12,7 +12,7 @@ import java.util.function.Predicate;
 public final class RenderPulsePlatform {
 
     public static final String MOD_ID = "renderpulse";
-    public static final String VERSION = "3.0.2";
+    public static final String VERSION = "3.0.3";
     public static final Logger LOGGER = LogUtils.getLogger();
 
     private static String loaderName = "unknown";

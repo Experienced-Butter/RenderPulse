@@ -181,7 +181,8 @@ public final class BerCullingHelper {
             return true;
         }
         BlockPos pos = blockEntity.getBlockPos();
-        return ModCompatRules.isShipyardBlockCoords(pos.getX(), pos.getZ());
+        return ModCompatRules.isShipyardBlockCoords(pos.getX(), pos.getZ())
+                || SableCompat.isBlockEntityInSubLevel(blockEntity);
     }
 
     public static boolean isNeverCull(BlockEntity be) {

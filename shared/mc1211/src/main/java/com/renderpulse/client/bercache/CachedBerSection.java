@@ -214,7 +214,10 @@ public final class CachedBerSection {
         for (Map.Entry<RenderType, List<BerCaptureSource.CapturedSlice>> e : grouped.entrySet()) {
             RenderType rt = e.getKey();
             List<BerCaptureSource.CapturedSlice> list = e.getValue();
-            VertexFormat fmt = rt.format();
+            if (list.isEmpty()) {
+                continue;
+            }
+            VertexFormat fmt = list.get(0).format() != null ? list.get(0).format() : rt.format();
             VertexFormat.Mode mode = rt.mode();
             int expectedStride = fmt.getVertexSize();
 
@@ -222,7 +225,9 @@ public final class CachedBerSection {
             int totalVerts = 0;
             for (int i = 0; i < list.size(); i++) {
                 BerCaptureSource.CapturedSlice s = list.get(i);
-                if (s.vertexSize() != expectedStride) {
+                if (s.vertexSize() != expectedStride
+                        || (s.format() != null && s.format() != fmt)
+                        || s.vertexBytes().length != s.vertexCount() * expectedStride) {
                     closeVbos();
                     return RebuildStatus.FORMAT_MISMATCH;
                 }

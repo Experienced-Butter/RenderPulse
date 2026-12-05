@@ -18,7 +18,7 @@ import java.util.Map;
  */
 public final class BerCaptureSource implements MultiBufferSource {
 
-    public record CapturedSlice(RenderType renderType, byte[] vertexBytes, int vertexSize, int vertexCount) {}
+    public record CapturedSlice(RenderType renderType, VertexFormat format, byte[] vertexBytes, int vertexSize, int vertexCount) {}
 
     public record CaptureResult(List<CapturedSlice> slices, long contentHash, boolean unsupported, String rejectReason) {}
 
@@ -112,13 +112,18 @@ public final class BerCaptureSource implements MultiBufferSource {
                     if (rb != null && !unsupported) {
                         ByteBuffer vb = rb.vertexBuffer();
                         int len = vb.remaining();
-                        int vertexSize = rt.format().getVertexSize();
-                        if (len > 0 && vertexSize > 0) {
+                        BufferBuilder.DrawState ds = rb.drawState();
+                        VertexFormat actualFmt = ds != null && ds.format() != null ? ds.format() : rt.format();
+                        int vertexSize = actualFmt.getVertexSize();
+                        int vertexCount = ds != null ? ds.vertexCount() : (vertexSize > 0 ? len / vertexSize : 0);
+                        if (len > 0 && vertexSize > 0 && vertexCount > 0 && len == vertexCount * vertexSize) {
                             byte[] raw = new byte[len];
                             vb.get(raw);
-                            int vertexCount = len / vertexSize;
-                            slices.add(new CapturedSlice(rt, raw, vertexSize, vertexCount));
+                            slices.add(new CapturedSlice(rt, actualFmt, raw, vertexSize, vertexCount));
                             hash = mixHash(hash, rt.hashCode(), raw);
+                        } else if (len > 0) {
+                            unsupported = true;
+                            rejectReason = "stride_mismatch";
                         }
                     }
                 } finally {

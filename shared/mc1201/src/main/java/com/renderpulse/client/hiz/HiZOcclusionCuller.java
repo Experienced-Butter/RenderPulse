@@ -156,7 +156,7 @@ public final class HiZOcclusionCuller {
 
     public static boolean isChunkHiZActive() {
         String subworldMod = RenderPulsePlatform.getPhysicsSubworldMod();
-        if (subworldMod != null) {
+        if (subworldMod != null && !com.renderpulse.client.SableCompat.isAvailable()) {
             if (!loggedSubworldChunkYield) {
                 loggedSubworldChunkYield = true;
                 RenderPulsePlatform.LOGGER.info(
@@ -302,7 +302,8 @@ public final class HiZOcclusionCuller {
         if (!acceptingSubmissions || aabbMappedFloats == null || OculusCompat.isRenderingShadows()) {
             return false;
         }
-        if (ModCompatRules.isShipyardChunkCoords(chunkX, chunkZ)) {
+        if (ModCompatRules.isShipyardChunkCoords(chunkX, chunkZ)
+                || com.renderpulse.client.SableCompat.isInPlotGrid(Minecraft.getInstance().level, chunkX, chunkZ)) {
             return false;
         }
         int cheb = Math.max(Math.abs(chunkX - frameCamSecX),
@@ -396,6 +397,10 @@ public final class HiZOcclusionCuller {
     }
 
     private static boolean buildHiZPyramid(int depthTexId, int depthW, int depthH, int prevCmpMode) {
+        int prevProgram = GlStateManager._getInteger(GL20.GL_CURRENT_PROGRAM);
+        int prevActiveTex = GlStateManager._getInteger(GL13.GL_ACTIVE_TEXTURE);
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+        int prevTex0 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
         try {
             BufferUploader.reset();
             GlStateManager._glUseProgram(mip0Prog);
@@ -440,8 +445,9 @@ public final class HiZOcclusionCuller {
             GL42.glBindImageTexture(0, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
             GL42.glBindImageTexture(1, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-            GlStateManager._bindTexture(0);
-            GlStateManager._glUseProgram(0);
+            GlStateManager._bindTexture(prevTex0);
+            GlStateManager._activeTexture(prevActiveTex);
+            GlStateManager._glUseProgram(prevProgram);
             BufferUploader.reset();
         }
     }
@@ -514,6 +520,12 @@ public final class HiZOcclusionCuller {
                     cachedDepthTexId, cachedDepthW, cachedDepthH, cachedDepthFbo);
         }
 
+        int prevProgram = GlStateManager._getInteger(GL20.GL_CURRENT_PROGRAM);
+        int prevActiveTex = GlStateManager._getInteger(GL13.GL_ACTIVE_TEXTURE);
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+        int prevTex0 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int prevSsbo0 = GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, 0);
+        int prevSsbo1 = GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, 1);
         try {
             BufferUploader.reset();
             GlStateManager._glUseProgram(occProg);
@@ -552,11 +564,12 @@ public final class HiZOcclusionCuller {
             RenderPulsePlatform.LOGGER.error("Hi-Z occlusion compute dispatch failed; disabling Hi-Z culling.", t);
             unsupportedOrFailed = true;
         } finally {
-            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
-            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, prevSsbo0);
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, prevSsbo1);
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-            GlStateManager._bindTexture(0);
-            GlStateManager._glUseProgram(0);
+            GlStateManager._bindTexture(prevTex0);
+            GlStateManager._activeTexture(prevActiveTex);
+            GlStateManager._glUseProgram(prevProgram);
             BufferUploader.reset();
         }
     }

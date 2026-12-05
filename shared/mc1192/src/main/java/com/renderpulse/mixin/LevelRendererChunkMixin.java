@@ -117,7 +117,6 @@ public abstract class LevelRendererChunkMixin {
         BerMeshCacheManager.onRenderLevelStageOpaque(camera, poseStack, projectionMatrix);
         InstancedBerRenderer.onRenderLevelStage(poseStack, projectionMatrix);
         HiZOcclusionCuller.onAfterBlockEntitiesStage();
-        BerMeshCacheManager.onRenderLevelStageTranslucent(camera, poseStack, projectionMatrix);
     }
 
     @Inject(method = "renderLevel", at = @At("RETURN"))

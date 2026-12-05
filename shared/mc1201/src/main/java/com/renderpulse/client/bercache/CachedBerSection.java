@@ -218,12 +218,15 @@ public final class CachedBerSection {
             for (Map.Entry<RenderType, List<BerCaptureSource.CapturedSlice>> e : grouped.entrySet()) {
                 RenderType rt = e.getKey();
                 List<BerCaptureSource.CapturedSlice> list = e.getValue();
-                int expectedStride = rt.format().getVertexSize();
 
                 sharedMergeBb.begin(rt.mode(), rt.format());
+                com.mojang.blaze3d.vertex.VertexFormat mergeFmt = ((BufferBuilderAccessor) sharedMergeBb).renderpulse$getFormat();
+                int expectedStride = mergeFmt != null ? mergeFmt.getVertexSize() : rt.format().getVertexSize();
                 for (int i = 0; i < list.size(); i++) {
                     BerCaptureSource.CapturedSlice s = list.get(i);
-                    if (s.vertexSize() != expectedStride) {
+                    if (s.vertexSize() != expectedStride
+                            || (mergeFmt != null && s.format() != mergeFmt)
+                            || s.vertexBytes().length != s.vertexCount() * expectedStride) {
                         sharedMergeBb.discard();
                         closeVbos();
                         return RebuildStatus.FORMAT_MISMATCH;

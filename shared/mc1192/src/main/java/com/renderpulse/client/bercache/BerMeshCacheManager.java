@@ -544,6 +544,7 @@ public final class BerMeshCacheManager {
         Vec3 camPos = cam.getPosition();
         Matrix4f baseView = poseStack.last().pose();
         int drawCalls = 0;
+        int prevDrawFbo = GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
 
         try {
             BufferUploader.reset();
@@ -585,6 +586,9 @@ public final class BerMeshCacheManager {
             disabledOnError = true;
             invalidateAll();
         } finally {
+            if (GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING) != prevDrawFbo) {
+                GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, prevDrawFbo);
+            }
             BufferUploader.reset();
         }
         return drawCalls;

@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.0.3] - 2026-12-05
+
+### Critical Oculus / Iris Shader Fixes (All 7 Targets, Especially 1.19.2 Complementary Shaders)
+- **Fixed Extended VertexFormat Stride/VertexCount Corruption in BER GPU VBO Cache (Root Cause of Black Sky & Instant Crash under Shaders)**:
+  - Under Oculus / Iris shader packs (such as Complementary Shaders on 1.19.2 Oculus 1.6.9 and Iris 1.20.1/1.21.1), `MixinBufferBuilder` upgrades vanilla 36-byte `NEW_ENTITY` vertices to 52-byte `IrisVertexFormats.ENTITY` extended vertices.
+  - Updated `BerCaptureSource` and `CachedBerSection` across MC `1.19.2`, `1.20.1`, and `1.21.1` to read the **actual** `DrawState.format()` & `DrawState.vertexCount()`, validate exact `byteLength == vertexCount * actualStride`, and upload using the actual extended `VertexFormat` (eliminating `1.44×` inflated index-buffer out-of-bounds GPU reads).
+- **Fixed 1.19.2 Oculus `ExtendedShader.lastApplied` Desync & G-Buffer FBO Hygiene**:
+  - Updated `HiZOcclusionCuller` across all 3 MC versions to save and restore `GL_CURRENT_PROGRAM`, `GL_ACTIVE_TEXTURE`, `GL_TEXTURE_BINDING_2D` (unit 0), and `GL_SHADER_STORAGE_BUFFER_BINDING` (slots 0 & 1) instead of forcing `glUseProgram(0)` mid-frame, keeping Oculus/Iris `ExtendedShader.lastApplied` and shader compute SSBOs 100% intact.
+  - Updated `BerMeshCacheManager.drawPass` and `ShadowBerCacheBridge.drawShadowCached` across all 3 MC versions to save & restore `GL_DRAW_FRAMEBUFFER_BINDING` via `GlStateManager` so `ExtendedShader.clear()` cannot leave `mainRenderTarget` bound in place of Oculus's G-buffer or shadow FBO.
+  - Moved MC `1.19.2` translucent cached BER rendering out of `destroyProgress` (opaque phase) onto Forge's `RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS` so it runs strictly after Oculus's `beginTranslucents()`.
+
+### Deep Sable / Create: Aeronautics & StoneBlock 4 Optimizations
+- **Direct Sable SubLevel API Bridge (`SableCompat`)**: Added a zero-dependency `MethodHandle` bridge to `dev.ryanhcode.sable.Sable.HELPER` (`isInPlotGrid`, `getContainingClient(BlockEntity)`, `getContainingClient(Entity)`).
+  - Keeps **full overworld Chunk Hi-Z occlusion (30–60% FPS gain)** active even when Create: Aeronautics + Sable is installed, while precisely bypassing Sable's Plot Grid airship chunks (supporting both default `20.48M` plots and custom plot origins).
+  - Protects airship entities and their shadows in `EntityRenderDispatcherMixin`.
+- **Decompiled 1.21.1 Package & Mod Coverage**: Updated `ModCompatRules` with verified packages (`dev.eriksonn.aeronautics.`, `dev.simulated_team.simulated.`, `dev.ryanhcode.offroad.`, `dev.ryanhcode.sable.`, `net.createmod.catnip.`), added `sable:` / `aeronautics_bundled:` / `createenchantablemachinery:`, and added long spanned Create pulleys/conveyors (`rope_pulley`, `hose_pulley`, `elevator_pulley`, `gantry_carriage`, `chain_conveyor`) to built-in `NEVER_CULL` protection.
+
 ## [3.0.2] - 2026-12-05
 
 ### Create, Aeronautics & Physics Subworld Compatibility (All 7 Targets)

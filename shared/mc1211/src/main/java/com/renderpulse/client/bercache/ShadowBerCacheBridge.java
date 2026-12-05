@@ -107,6 +107,7 @@ public final class ShadowBerCacheBridge {
 
         Matrix4f mv = new Matrix4f();
         int drawCalls = 0;
+        int prevDrawFbo = com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         try {
             BufferUploader.reset();
             for (Map.Entry<RenderType, List<CachedBerSection>> e : buckets.entrySet()) {
@@ -150,6 +151,9 @@ public final class ShadowBerCacheBridge {
             shadowDisabledOnError = true;
             SHADOW_ACTIVE_SECTIONS.clear();
         } finally {
+            if (com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING) != prevDrawFbo) {
+                com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, prevDrawFbo);
+            }
             BufferUploader.reset();
         }
     }
