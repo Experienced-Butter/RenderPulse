@@ -57,11 +57,13 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-          cache-read-only: false
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Build ${{ matrix.target }}
         working-directory: targets/${{ matrix.target }}
-        run: gradle build --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3G
+        run: |
+          gradle build --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3G || \
+          gradle build --refresh-dependencies --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3G
 
       - name: Stage main JAR
         shell: bash
