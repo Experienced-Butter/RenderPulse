@@ -12,7 +12,7 @@ import java.util.function.Predicate;
 public final class RenderPulsePlatform {
 
     public static final String MOD_ID = "renderpulse";
-    public static final String VERSION = "3.0.0";
+    public static final String VERSION = "3.0.1";
     public static final Logger LOGGER = LogUtils.getLogger();
 
     private static String loaderName = "unknown";
@@ -20,6 +20,8 @@ public final class RenderPulsePlatform {
     private static Path gameDir = Path.of(".");
     private static Predicate<String> modLoadedCheck = id -> false;
     private static Runnable saveConfigHook = () -> {};
+    private static volatile boolean externalHudCacheChecked = false;
+    private static String externalHudCacheMod = null;
 
     private RenderPulsePlatform() {}
 
@@ -35,6 +37,8 @@ public final class RenderPulsePlatform {
         if (dir != null) gameDir = dir;
         if (modCheck != null) modLoadedCheck = modCheck;
         if (saveHook != null) saveConfigHook = saveHook;
+        externalHudCacheChecked = false;
+        externalHudCacheMod = null;
     }
 
     public static String getLoaderName() {
@@ -55,6 +59,24 @@ public final class RenderPulsePlatform {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /**
+     * Detects external multi-frame HUD FBO caching mods (e.g. Gnetum, Exordium) so RenderPulse
+     * yields its own offscreen GPU HUD Cache automatically instead of fighting over Gui.render.
+     */
+    public static String getExternalHudCacheMod() {
+        if (!externalHudCacheChecked) {
+            if (isModLoaded("gnetum")) {
+                externalHudCacheMod = "gnetum";
+            } else if (isModLoaded("exordium")) {
+                externalHudCacheMod = "exordium";
+            } else {
+                externalHudCacheMod = null;
+            }
+            externalHudCacheChecked = true;
+        }
+        return externalHudCacheMod;
     }
 
     public static void saveConfig() {

@@ -186,7 +186,20 @@ public final class GpuHudCache {
         snapSkipPercent = 0;
     }
 
+    private static boolean loggedExternalHudYield = false;
+
     private static boolean isActive(Minecraft mc) {
+        String externalHudMod = RenderPulsePlatform.getExternalHudCacheMod();
+        if (externalHudMod != null) {
+            if (!loggedExternalHudYield) {
+                loggedExternalHudYield = true;
+                RenderPulsePlatform.LOGGER.info(
+                        "Detected external HUD caching mod '{}'; automatically yielding GPU HUD Cache to avoid UI flicker.",
+                        externalHudMod
+                );
+            }
+            return false;
+        }
         return RenderPulseConfigData.masterEnabled
                 && RenderPulseConfigData.enableGpuHudCache
                 && !initFailed

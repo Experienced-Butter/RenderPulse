@@ -44,8 +44,12 @@
 
 ## Verified In-Game Benchmarks / 实机跑分实录
 
-- **ATM9 (`Forge 1.20.1`, Shaders ON + 3D FSR1 85%)**: Avg `41.9 → 72.1 FPS` (**+72%**), `1% Low 12.0 → 29.0 FPS` (**2.42×**), `P99 59.7 → 24.3 ms`, Chunk Hi-Z culled `519/925 (56.1%)`, Shadow Pass `7.19 → 1.63 ms`.
-- **ATM10 (`NeoForge 1.21.1`, 400+ mods, Iris Shaders ON, Native Resolution / Upscaler OFF)**: Avg `61.6 → 79.8 / 81.6 FPS` (**+29.5% / +32.4%**), `1% Low 25.7 → 32.8 / 41.2 FPS` (**+60.0%**), `P99 29.1 → 20.1 ms`, BER Java time `2.69 → 0.63 ms` (**-76.6%**).
+All benchmarks below were recorded with RenderPulse's stationary A/B runner (`/renderpulse bench`) inside live modpacks already running **Embeddium / Sodium**:
+
+- **ATM9 (`Forge 1.20.1`, Shaders ON + 3D FSR1 `75%`, `649` BERs, [`bench_20261204_172525`])**: Avg `33.6 → 77.6 FPS` (**+131.0%**), `1% Low 21.6 → 42.7 FPS` (**1.98×**), `P99 39.6 → 19.7 ms` (**-50.2%**), `HUD Skip 90%`.
+- **ATM9 (`Forge 1.20.1`, Shaders ON + 3D FSR1 `75%`, Hi-Z Wall Base)**: Avg `41.9 → 72.0 FPS` (**+72.0%**), `1% Low 12.0 → 29.0 FPS` (**2.42×**), `P99 59.7 → 24.3 ms`, Chunk Hi-Z culled `519/925 (56.1%)`, Shadow Pass `7.19 → 1.63 ms`.
+- **ATM10 (`NeoForge 1.21.1`, 400+ mods, No Shaders + 3D `QUALITY_85`, `983` BERs)**: Avg `117.6 → 236.2 FPS` (**+100.9%**), `1% Low 60.2 → 100.2 FPS` (**+66.3%**), BER Java time `2.20 → 0.16 ms` (**-92.7%**), `HUD Skip 91%`.
+- **ATM10 (`NeoForge 1.21.1`, 400+ mods, Iris Shaders ON + 3D `QUALITY_85`, `781` BERs)**: Avg `59.8 → 96.4 FPS` (**+61.2%**), `1% Low 10.1 → 45.5 FPS` (`BALANCED`), BER Java time `3.45 → 0.15 ms` (**-95.7%**).
 
 ---
 

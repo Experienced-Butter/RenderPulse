@@ -16,6 +16,7 @@ public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
     private boolean sodiumChunkRendererPresent;
     private boolean irisShadowPresent;
     private boolean xaeroMinimapPresent;
+    private boolean externalHudCachePresent;
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -24,6 +25,12 @@ public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
         sodiumChunkRendererPresent = cl.getResource("net/caffeinemc/mods/sodium/client/render/chunk/DefaultChunkRenderer.class") != null;
         irisShadowPresent = cl.getResource("net/irisshaders/iris/shadows/ShadowRenderer.class") != null;
         xaeroMinimapPresent = cl.getResource("xaero/common/events/ClientEvents.class") != null;
+        externalHudCachePresent = cl.getResource("me/decce/gnetum/Gnetum.class") != null
+                || cl.getResource("gnetum.mixins.json") != null
+                || cl.getResource("gnetum.neoforge.mixins.json") != null
+                || cl.getResource("gnetum.fabric.mixins.json") != null
+                || cl.getResource("dev/tr7zw/exordium/ExordiumMod.class") != null
+                || cl.getResource("exordium.mixins.json") != null;
     }
 
     @Override
@@ -33,6 +40,16 @@ public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (externalHudCachePresent && (
+                mixinClassName.endsWith("ForgeGuiCacheMixin")
+                        || mixinClassName.endsWith("ForgeGuiCacheTailMixin")
+                        || mixinClassName.endsWith("GuiCacheMixin")
+                        || mixinClassName.endsWith("GuiCacheTailMixin")
+                        || mixinClassName.endsWith("GlStateManagerBlendMixin")
+                        || mixinClassName.endsWith("XaeroWaypointsPassthroughMixin")
+        )) {
+            return false;
+        }
         if (mixinClassName.endsWith("SodiumChunkMixin")) {
             return sodiumPresent;
         }

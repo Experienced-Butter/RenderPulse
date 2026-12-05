@@ -19,7 +19,7 @@ public abstract class GlStateManagerBlendMixin {
     @Unique
     private static boolean renderpulse$adjusting = false;
 
-    @Inject(method = "_blendFuncSeparate", at = @At("HEAD"), cancellable = true, remap = false)
+    @Inject(method = "_blendFuncSeparate", at = @At("HEAD"), cancellable = true)
     private static void renderpulse$onBlendFuncSeparate(
             int srcRgb, int dstRgb, int srcAlpha, int dstAlpha, CallbackInfo ci
     ) {
@@ -46,7 +46,7 @@ public abstract class GlStateManagerBlendMixin {
         }
     }
 
-    @Inject(method = "_blendFunc", at = @At("HEAD"), cancellable = true, remap = false)
+    @Inject(method = "_blendFunc", at = @At("HEAD"), cancellable = true)
     private static void renderpulse$onBlendFunc(int srcFactor, int dstFactor, CallbackInfo ci) {
         if (renderpulse$adjusting || !GpuHudCache.isCapturing()) {
             return;

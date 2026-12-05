@@ -13,6 +13,7 @@ import com.renderpulse.client.upscale.WorldUpscaler;
 import com.renderpulse.config.RenderPulseConfigData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
@@ -186,7 +187,20 @@ public final class GpuHudCache {
         snapSkipPercent = 0;
     }
 
+    private static boolean loggedExternalHudYield = false;
+
     private static boolean isActive(Minecraft mc) {
+        String externalHudMod = RenderPulsePlatform.getExternalHudCacheMod();
+        if (externalHudMod != null) {
+            if (!loggedExternalHudYield) {
+                loggedExternalHudYield = true;
+                RenderPulsePlatform.LOGGER.info(
+                        "Detected external HUD caching mod '{}'; automatically yielding GPU HUD Cache to avoid UI flicker.",
+                        externalHudMod
+                );
+            }
+            return false;
+        }
         return RenderPulseConfigData.masterEnabled
                 && RenderPulseConfigData.enableGpuHudCache
                 && !initFailed
@@ -379,11 +393,17 @@ public final class GpuHudCache {
         boolean disableSrgb = cachedFramebufferSrgb;
         try {
             BufferUploader.reset();
+            ShaderInstance prevShader = RenderSystem.getShader();
+            if (prevShader != null) {
+                prevShader.clear();
+            }
             dst.bindWrite(true);
 
             if (disableSrgb) {
                 GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
             }
+            RenderSystem.disableScissor();
+            RenderSystem.colorMask(true, true, true, true);
             RenderSystem.disableDepthTest();
             RenderSystem.depthMask(false);
             RenderSystem.disableCull();
@@ -412,8 +432,10 @@ public final class GpuHudCache {
             RenderSystem.defaultBlendFunc();
             RenderSystem.disableBlend();
             RenderSystem.depthMask(true);
+            RenderSystem.depthFunc(GL11.GL_LEQUAL);
             RenderSystem.enableDepthTest();
             RenderSystem.enableCull();
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
             BufferUploader.reset();
         }
     }

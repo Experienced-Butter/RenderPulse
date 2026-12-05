@@ -16,6 +16,7 @@ public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
     private boolean embeddiumChunkRendererPresent;
     private boolean oculusShadowPresent;
     private boolean xaeroMinimapPresent;
+    private boolean externalHudCachePresent;
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -24,6 +25,12 @@ public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
         embeddiumChunkRendererPresent = cl.getResource("me/jellysquid/mods/sodium/client/render/chunk/RegionChunkRenderer.class") != null;
         oculusShadowPresent = cl.getResource("net/coderbot/iris/pipeline/ShadowRenderer.class") != null;
         xaeroMinimapPresent = cl.getResource("xaero/common/events/ClientEvents.class") != null;
+        externalHudCachePresent = cl.getResource("me/decce/gnetum/Gnetum.class") != null
+                || cl.getResource("gnetum.mixins.json") != null
+                || cl.getResource("gnetum.neoforge.mixins.json") != null
+                || cl.getResource("gnetum.fabric.mixins.json") != null
+                || cl.getResource("dev/tr7zw/exordium/ExordiumMod.class") != null
+                || cl.getResource("exordium.mixins.json") != null;
     }
 
     @Override
@@ -33,6 +40,16 @@ public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (externalHudCachePresent && (
+                mixinClassName.endsWith("ForgeGuiCacheMixin")
+                        || mixinClassName.endsWith("ForgeGuiCacheTailMixin")
+                        || mixinClassName.endsWith("GuiCacheMixin")
+                        || mixinClassName.endsWith("GuiCacheTailMixin")
+                        || mixinClassName.endsWith("GlStateManagerBlendMixin")
+                        || mixinClassName.endsWith("XaeroWaypointsPassthroughMixin")
+        )) {
+            return false;
+        }
         if (mixinClassName.endsWith("EmbeddiumChunkMixin")) {
             return embeddiumPresent;
         }

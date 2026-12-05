@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.1] - 2026-12-05
+
+### Bug Fixes & Compatibility
+- **Fixed Forge 1.19.2 Startup Crash (`InvalidInjectionException`)**: Removed incorrect `remap = false` from `GlStateManagerBlendMixin` on MC 1.19.2 so `_blendFunc` (`m_84328_`) and `_blendFuncSeparate` (`m_84335_`) remap properly in SRG production environments (fixes GitHub Issues #1 and #2 on CTI & Enigmatica 9 Expert).
+- **Fixed Full-UI Flicker with Gnetum / Exordium (All 7 Targets)**: Added dual Mixin-plugin + runtime auto-yield in `RenderPulseMixinPlugin`, `RenderPulsePlatform`, and `GpuHudCache` so RenderPulse automatically yields its offscreen GPU HUD Cache whenever **Gnetum** (`gnetum`) or **Exordium** (`exordium`) is installed, keeping all 3D world GPU optimizations active without HUD FBO contention.
+- **Hardened MC 1.19.2 GL Shader & YSM Live Overlay State**: Cleared active `ShaderInstance` before custom GLSL passes in `GpuHudCache` and `WorldUpscaler` to prevent `ShaderInstance.lastProgramId` desync, and reinforced the 1.19.2 YSM extra-player live passthrough hook (`EventPriority.HIGHEST`, `GuiOverlayManager` fallback lookup, explicit 2D ortho/modelview matrix save/restore, and `endBatch()`).
+
 ## [3.0.0] - 2026-12-03
 
 ### Highlights

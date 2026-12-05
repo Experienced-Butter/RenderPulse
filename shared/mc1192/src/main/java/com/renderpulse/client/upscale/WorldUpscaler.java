@@ -11,6 +11,7 @@ import com.renderpulse.client.hiz.HiZOcclusionCuller;
 import com.renderpulse.config.RenderPulseConfigData;
 import net.minecraft.client.GraphicsStatus;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.ShaderInstance;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
@@ -239,6 +240,10 @@ public final class WorldUpscaler {
         boolean restoreSrgb = cachedFramebufferSrgb;
         try {
             BufferUploader.reset();
+            ShaderInstance prevShader = RenderSystem.getShader();
+            if (prevShader != null) {
+                prevShader.clear();
+            }
             if (restoreSrgb) {
                 GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
             }
