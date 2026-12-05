@@ -50,7 +50,8 @@ public abstract class BlockEntityRenderDispatcherMixin {
             MultiBufferSource bufferSource,
             CallbackInfo ci
     ) {
-        if (BerCullingHelper.isNonMainWorldBlockEntity(blockEntity)) {
+        if (BerCullingHelper.isNonMainWorldBlockEntity(blockEntity)
+                || com.renderpulse.client.RenderPassContext.isNestedOrPortalPass()) {
             return;
         }
         Camera cam = net.minecraft.client.Minecraft.getInstance().gameRenderer.getMainCamera();
@@ -69,9 +70,9 @@ public abstract class BlockEntityRenderDispatcherMixin {
         }
         if (HiZOcclusionCuller.isActive() && !BerCullingHelper.isNeverCull(blockEntity)) {
             boolean accurateBounds = BerCullingHelper.hasAccurateRenderBounds();
-            boolean skipHiZ = (!accurateBounds && (renderer.shouldRenderOffScreen(blockEntity)
-                    || com.renderpulse.client.ModCompatRules.isDynamicEcosystemBer(
-                    RenderPulseProfiler.getTypeId(blockEntity.getType()), renderer.getClass())));
+            boolean skipHiZ = renderer.shouldRenderOffScreen(blockEntity)
+                    || (!accurateBounds && com.renderpulse.client.ModCompatRules.isDynamicEcosystemBer(
+                    RenderPulseProfiler.getTypeId(blockEntity.getType()), renderer.getClass()));
             if (!skipHiZ) {
                 AABB aabb = BerCullingHelper.getRenderBoundingBox(renderer, blockEntity);
                 if (!BerCullingHelper.isInfiniteOrOversizedAabb(aabb)) {

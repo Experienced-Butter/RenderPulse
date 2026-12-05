@@ -162,6 +162,7 @@ public abstract class SodiumChunkMixin {
             maxBytes = Math.max(maxBytes, 3 * 1024 * 1024);
         }
 
+        ArrayList<Object> out = null;
         try {
             if (!renderpulse$handlesInit) {
                 Object firstPeek = queue.peek();
@@ -171,7 +172,7 @@ public abstract class SodiumChunkMixin {
                 renderpulse$initHandles(firstPeek);
             }
 
-            ArrayList<Object> out = new ArrayList<>(Math.min(qSize, maxCount));
+            out = new ArrayList<>(Math.min(qSize, maxCount));
             int accumBytes = 0;
 
             while (out.size() < maxCount) {
@@ -182,7 +183,7 @@ public abstract class SodiumChunkMixin {
                 Object built = renderpulse$unwrapHandle.invoke(jobRes);
                 if (built != null) {
                     out.add(built);
-                    accumBytes += renderpulse$estimateMeshBytes(built);
+                    accumBytes += renderpulse$estimateMeshBytesSafe(built);
                     if (accumBytes >= maxBytes) {
                         break;
                     }
@@ -195,6 +196,10 @@ public abstract class SodiumChunkMixin {
         } catch (Throwable t) {
             RenderPulsePlatform.LOGGER.warn("Sodium 0.6 Chunk Byte-Budget Pacer fallback: {}", t.getMessage());
             renderpulse$pacingFailed = true;
+            // Never discard already-polled ChunkBuildOutputs, or their off-heap NativeBuffers would leak!
+            if (out != null && !out.isEmpty()) {
+                cir.setReturnValue(out);
+            }
         }
     }
 
@@ -227,29 +232,33 @@ public abstract class SodiumChunkMixin {
     }
 
     @Unique
-    private static int renderpulse$estimateMeshBytes(Object builtOutput) throws Throwable {
+    private static int renderpulse$estimateMeshBytesSafe(Object builtOutput) {
         if (renderpulse$buildOutputCls == null || !renderpulse$buildOutputCls.isInstance(builtOutput)) {
             return 0;
         }
-        Object rawMap = renderpulse$meshesGetter.invoke(builtOutput);
-        if (!(rawMap instanceof Map<?, ?> meshes) || meshes.isEmpty()) {
-            return 0;
-        }
-        int total = 0;
-        for (Object parts : meshes.values()) {
-            if (parts == null) continue;
-            Object vbo = renderpulse$vertexDataGetter.invoke(parts);
-            if (vbo != null) {
-                total += (int) renderpulse$bufferLenGetter.invoke(vbo);
+        try {
+            Object rawMap = renderpulse$meshesGetter.invoke(builtOutput);
+            if (!(rawMap instanceof Map<?, ?> meshes) || meshes.isEmpty()) {
+                return 0;
             }
-            if (renderpulse$indexDataGetter != null) {
-                Object ibo = renderpulse$indexDataGetter.invoke(parts);
-                if (ibo != null) {
-                    total += (int) renderpulse$bufferLenGetter.invoke(ibo);
+            int total = 0;
+            for (Object parts : meshes.values()) {
+                if (parts == null) continue;
+                Object vbo = renderpulse$vertexDataGetter.invoke(parts);
+                if (vbo != null) {
+                    total += (int) renderpulse$bufferLenGetter.invoke(vbo);
+                }
+                if (renderpulse$indexDataGetter != null) {
+                    Object ibo = renderpulse$indexDataGetter.invoke(parts);
+                    if (ibo != null) {
+                        total += (int) renderpulse$bufferLenGetter.invoke(ibo);
+                    }
                 }
             }
+            return total;
+        } catch (Throwable ignored) {
+            return 0;
         }
-        return total;
     }
 
     @Inject(method = "updateChunks(Z)V", at = @At("HEAD"), require = 0)

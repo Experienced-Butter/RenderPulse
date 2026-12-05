@@ -10,6 +10,9 @@ public final class ModCompatRules {
     public static final int SHIPYARD_CHUNK_THRESHOLD = 600_000;
 
     private static final String[] BUILTIN_NEVER_CULL_PREFIXES = {
+            "minecraft:end_portal",
+            "minecraft:end_gateway",
+            "minecraft:piston",
             "create:belt",
             "create:contraption",
             "create:track",
@@ -24,6 +27,7 @@ public final class ModCompatRules {
             "create:gantry_carriage",
             "create:gantry_shaft",
             "create:chain_conveyor",
+            "create:package_frogport",
             "create:windmill_bearing",
             "create:mechanical_bearing",
             "create:clockwork_bearing",
@@ -88,8 +92,8 @@ public final class ModCompatRules {
             "destroy:",
             "tfmg:",
             "aeronautics:",
+            "create_aeronautics:",
             "aeronautics_bundled:",
-            "aero",
             "simulated:",
             "sable:",
             "landlord:",
@@ -103,7 +107,9 @@ public final class ModCompatRules {
             "drivebywire:",
             "starlance:",
             "celestech:",
-            "celestech_"
+            "celestech_",
+            "tacz:",
+            "slashblade:"
     };
 
     private static final String[] DYNAMIC_RENDERER_PKG_PREFIXES = {
@@ -120,8 +126,11 @@ public final class ModCompatRules {
             "org.valkyrienskies.",
             "dev.ryanhcode.",
             "software.bernie.geckolib.",
+            "software.bernie.geckolib3.",
             "mod.azure.azurelib.",
-            "com.rushonly."
+            "com.rushonly.",
+            "com.tacz.",
+            "mods.flammpfeil.slashblade."
     };
 
     private ModCompatRules() {}
@@ -207,7 +216,9 @@ public final class ModCompatRules {
                     || n.startsWith("dev.eriksonn.aeronautics.")
                     || n.startsWith("dev.simulated_team.simulated.")
                     || n.startsWith("dev.ryanhcode.")
-                    || n.startsWith("org.valkyrienskies.")) {
+                    || n.startsWith("org.valkyrienskies.")
+                    || n.startsWith("com.tacz.")
+                    || n.startsWith("mods.flammpfeil.slashblade.")) {
                 return true;
             }
             cls = cls.getSuperclass();

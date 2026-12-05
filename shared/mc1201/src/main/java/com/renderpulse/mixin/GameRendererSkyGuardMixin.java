@@ -33,6 +33,9 @@ public abstract class GameRendererSkyGuardMixin {
     @Shadow
     private static ShaderInstance positionTexColorShader;
 
+    @Shadow
+    private static ShaderInstance positionColorTexShader;
+
     @Inject(method = "getPositionShader", at = @At("HEAD"), cancellable = true)
     private static void renderpulse$guardOffscreenPositionShader(CallbackInfoReturnable<ShaderInstance> cir) {
         if (positionShader != null && WorldUpscaler.isOffscreenTargetBound()
@@ -62,6 +65,14 @@ public abstract class GameRendererSkyGuardMixin {
         if (positionTexColorShader != null && WorldUpscaler.isOffscreenTargetBound()
                 && OculusCompat.isShaderPackInUse() && !OculusCompat.isRenderingShadows()) {
             cir.setReturnValue(positionTexColorShader);
+        }
+    }
+
+    @Inject(method = "getPositionColorTexShader", at = @At("HEAD"), cancellable = true)
+    private static void renderpulse$guardOffscreenPositionColorTexShader(CallbackInfoReturnable<ShaderInstance> cir) {
+        if (positionColorTexShader != null && WorldUpscaler.isOffscreenTargetBound()
+                && OculusCompat.isShaderPackInUse() && !OculusCompat.isRenderingShadows()) {
+            cir.setReturnValue(positionColorTexShader);
         }
     }
 }

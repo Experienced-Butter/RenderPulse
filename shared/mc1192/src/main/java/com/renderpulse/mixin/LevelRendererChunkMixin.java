@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.renderpulse.client.BerCullingHelper;
 import com.renderpulse.client.DenseEntityOptimizer;
 import com.renderpulse.client.FrameBudgetTracker;
+import com.renderpulse.client.RenderPassContext;
 import com.renderpulse.client.RenderPulseProfiler;
 import com.renderpulse.client.bercache.BerMeshCacheManager;
 import com.renderpulse.client.hiz.HiZOcclusionCuller;
@@ -14,11 +15,15 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import com.mojang.math.Matrix4f;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -61,6 +66,9 @@ public abstract class LevelRendererChunkMixin {
             Matrix4f projectionMatrix,
             CallbackInfo ci
     ) {
+        if (!RenderPassContext.enterLevelRender()) {
+            return;
+        }
         BerCullingHelper.onFrameStart(Minecraft.getInstance());
         BerCullingHelper.setCurrentFrustum(this.cullingFrustum);
         BerMeshCacheManager.onFrameStart();
@@ -127,9 +135,11 @@ public abstract class LevelRendererChunkMixin {
             Matrix4f projectionMatrix,
             CallbackInfo ci
     ) {
-        BerMeshCacheManager.onRenderLevelStageOpaque(camera, poseStack, projectionMatrix);
-        InstancedBerRenderer.onRenderLevelStage(poseStack, projectionMatrix);
-        HiZOcclusionCuller.onAfterBlockEntitiesStage();
+        if (!RenderPassContext.isNestedOrPortalPass()) {
+            BerMeshCacheManager.onRenderLevelStageOpaque(camera, poseStack, projectionMatrix);
+            InstancedBerRenderer.onRenderLevelStage(poseStack, projectionMatrix);
+            HiZOcclusionCuller.onAfterBlockEntitiesStage();
+        }
     }
 
     @Inject(method = "renderLevel", at = @At("RETURN"))
@@ -144,7 +154,30 @@ public abstract class LevelRendererChunkMixin {
             Matrix4f projectionMatrix,
             CallbackInfo ci
     ) {
-        RenderPulseProfiler.onFrameEnd();
+        if (RenderPassContext.exitLevelRender()) {
+            RenderPulseProfiler.onFrameEnd();
+        }
+    }
+
+    @Inject(method = "blockChanged", at = @At("TAIL"))
+    private void renderpulse$onBlockChanged(
+            BlockGetter level, BlockPos pos, BlockState oldState, BlockState newState, int flags, CallbackInfo ci
+    ) {
+        if (pos != null) {
+            BerMeshCacheManager.invalidatePos(pos);
+        }
+    }
+
+    @Inject(method = "allChanged", at = @At("HEAD"))
+    private void renderpulse$onAllChanged(CallbackInfo ci) {
+        renderpulse$deferredSections.clear();
+        renderpulse$lastSectionDirtyMs.clear();
+    }
+
+    @Inject(method = "setLevel", at = @At("HEAD"))
+    private void renderpulse$onSetLevel(ClientLevel level, CallbackInfo ci) {
+        renderpulse$deferredSections.clear();
+        renderpulse$lastSectionDirtyMs.clear();
     }
 
     @Inject(method = "setSectionDirty(IIIZ)V", at = @At("HEAD"), cancellable = true)

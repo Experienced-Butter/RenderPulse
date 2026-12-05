@@ -175,12 +175,15 @@ public final class BerCullingHelper {
     }
 
     public static boolean isNonMainWorldBlockEntity(BlockEntity blockEntity) {
-        if (blockEntity == null) return true;
+        if (blockEntity == null || blockEntity.isRemoved()) return true;
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.level == null || blockEntity.getLevel() != mc.level) {
             return true;
         }
         BlockPos pos = blockEntity.getBlockPos();
+        if (mc.level.getBlockEntity(pos) != blockEntity) {
+            return true;
+        }
         return ModCompatRules.isShipyardBlockCoords(pos.getX(), pos.getZ())
                 || SableCompat.isBlockEntityInSubLevel(blockEntity);
     }
@@ -310,7 +313,8 @@ public final class BerCullingHelper {
         }
 
         if (cachedKeepNoModel && (isProxyEligible(type)
-                || blockEntity.getBlockState().getRenderShape() == net.minecraft.world.level.block.RenderShape.ENTITYBLOCK_ANIMATED)) {
+                || (category != Category.DETAIL && category != Category.PIPE
+                    && blockEntity.getBlockState().getRenderShape() != net.minecraft.world.level.block.RenderShape.MODEL))) {
             return Decision.RENDER_FULL;
         }
 
@@ -326,14 +330,13 @@ public final class BerCullingHelper {
         boolean isOffscreenRenderer = renderer.shouldRenderOffScreen(blockEntity);
 
         // Frustum guard for greedy "shouldRenderOffScreen" BERs (disabled during shadow pass,
-        // on platforms without accurate render bounds like Fabric, or on infinite-extent BERs like Create tracks)
+        // on platforms without accurate render bounds, or when bounds are default 1x1x1 / >48m / infinite)
         if (isOffscreenRenderer && cachedGlobalFrustum && !shadowPass && hasAccurateRenderBounds()) {
             Frustum frustum = currentFrustum;
             if (frustum != null) {
                 AABB raw = getRenderBoundingBox(blockEntity);
-                if (raw != null && !isInfiniteAabb(raw)) {
-                    AABB box = raw.getSize() > 48.0 ? getBoundedRenderBox(blockEntity, pos) : raw;
-                    if (!frustum.isVisible(box)) {
+                if (raw != null && !isInfiniteAabb(raw) && raw.getSize() <= 48.0 && !isDefaultUnitBox(raw, pos)) {
+                    if (!frustum.isVisible(raw)) {
                         return Decision.CULL;
                     }
                 }
@@ -459,14 +462,8 @@ public final class BerCullingHelper {
         return new AABB(be.getBlockPos());
     }
 
-    private static AABB getBoundedRenderBox(BlockEntity be, BlockPos pos) {
-        AABB raw = getRenderBoundingBox(be);
-        if (raw == null || Double.isInfinite(raw.minX) || Double.isInfinite(raw.maxX) || raw.getSize() > 48.0) {
-            return new AABB(
-                    pos.getX() - 12.0, pos.getY() - 12.0, pos.getZ() - 12.0,
-                    pos.getX() + 13.0, pos.getY() + 13.0, pos.getZ() + 13.0
-            );
-        }
-        return raw;
+    private static boolean isDefaultUnitBox(AABB aabb, BlockPos pos) {
+        return aabb.minX == pos.getX() && aabb.minY == pos.getY() && aabb.minZ == pos.getZ()
+                && aabb.maxX == pos.getX() + 1.0 && aabb.maxY == pos.getY() + 1.0 && aabb.maxZ == pos.getZ() + 1.0;
     }
 }

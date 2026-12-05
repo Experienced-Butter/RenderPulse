@@ -3,6 +3,7 @@ package com.renderpulse.mixin;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.renderpulse.client.DenseEntityOptimizer;
 import com.renderpulse.client.OculusCompat;
+import com.renderpulse.client.RenderPassContext;
 import com.renderpulse.client.RenderPulseProfiler;
 import com.renderpulse.client.hiz.HiZOcclusionCuller;
 import com.renderpulse.config.RenderPulseConfigData;
@@ -47,7 +48,7 @@ public abstract class EntityRenderDispatcherMixin {
                 || !RenderPulseConfigData.enableEntityLodCulling) {
             return;
         }
-        if (entity instanceof Player) {
+        if (entity instanceof Player || entity.noCulling || RenderPassContext.isNestedOrPortalPass()) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
@@ -71,11 +72,22 @@ public abstract class EntityRenderDispatcherMixin {
             }
         }
 
-        Camera cam = mc.gameRenderer.getMainCamera();
-        Vec3 cp = cam != null ? cam.getPosition() : new Vec3(camX, camY, camZ);
-        double dx = entity.getX() - cp.x;
-        double dy = entity.getY() - cp.y;
-        double dz = entity.getZ() - cp.z;
+        boolean shadowPass = OculusCompat.isRenderingShadows();
+        double refX = camX;
+        double refY = camY;
+        double refZ = camZ;
+        if (shadowPass) {
+            Camera cam = mc.gameRenderer.getMainCamera();
+            if (cam != null) {
+                Vec3 cp = cam.getPosition();
+                refX = cp.x;
+                refY = cp.y;
+                refZ = cp.z;
+            }
+        }
+        double dx = entity.getX() - refX;
+        double dy = entity.getY() - refY;
+        double dz = entity.getZ() - refZ;
         double distSq = dx * dx + dy * dy + dz * dz;
 
         boolean isSmallDetail = (entity instanceof ItemEntity)
@@ -85,7 +97,6 @@ public abstract class EntityRenderDispatcherMixin {
         AABB eb = entity.getBoundingBoxForCulling();
 
         // Universal Oculus/Iris shadow-pass culling for tiny drops and distant non-boss entities
-        boolean shadowPass = OculusCompat.isRenderingShadows();
         if (shadowPass && RenderPulseConfigData.enableShadowPassCulling) {
             if (entity instanceof ItemEntity || entity instanceof ExperienceOrb) {
                 RenderPulseProfiler.recordEntityCulled();

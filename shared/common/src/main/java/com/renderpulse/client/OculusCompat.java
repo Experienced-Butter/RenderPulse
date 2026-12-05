@@ -15,6 +15,7 @@ public final class OculusCompat {
             "itrp", "iterationrp", "iteration_rp", "iteration-rp",
             "ptgi", "sundial", "rethinking", "voxel", "eclipse",
             "apollo", "kappa", "molly", "shrimple", "seus_pt",
+            "continuum rt", "continuum_rt", "nostalgiavx", "nostalgia vx", "nostalgia_vx",
             "pathtrac", "path_trac", "path-trac"
     };
 

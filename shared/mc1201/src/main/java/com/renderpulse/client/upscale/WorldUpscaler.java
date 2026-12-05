@@ -6,6 +6,7 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.renderpulse.platform.RenderPulsePlatform;
+import com.renderpulse.client.ImmersivePortalsCompat;
 import com.renderpulse.client.OculusCompat;
 import com.renderpulse.client.hiz.HiZOcclusionCuller;
 import com.renderpulse.config.RenderPulseConfigData;
@@ -17,6 +18,7 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL33;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -127,15 +129,25 @@ public final class WorldUpscaler {
     }
 
     private static boolean loggedExternalUpscalerYield = false;
+    private static int renderLevelDepth = 0;
 
     public static void beginWorldPass() {
+        if (renderLevelDepth++ > 0) {
+            return;
+        }
         activeWorldTarget = null;
         savedNativeTarget = null;
         offscreenTargetBound = false;
         offscreenFboId = -1;
 
-        if (initFailed || !RenderPulseConfigData.masterEnabled) {
+        if (initFailed || !RenderPulseConfigData.masterEnabled
+                || RenderPulsePlatform.isVulkanModPresent()
+                || RenderPulsePlatform.isVivecraftPresent()) {
             deactivateIfNeeded();
+            return;
+        }
+
+        if (ImmersivePortalsCompat.isRenderingPortal()) {
             return;
         }
 
@@ -176,11 +188,19 @@ public final class WorldUpscaler {
             return;
         }
 
+        // Preserve custom camera/replay/monitor FBOs (Exposure, ReplayMod, SecurityCraft) without hijacking or destroying buffers
+        int curDrawFbo = GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        if (curDrawFbo != mainTarget.frameBufferId
+                || mainTarget.width != mc.getWindow().getWidth()
+                || mainTarget.height != mc.getWindow().getHeight()) {
+            return;
+        }
+
         int nativeW = mainTarget.width;
         int nativeH = mainTarget.height;
         float scale = mode.getScale();
-        int scaledW = Math.max(320, Math.round(nativeW * scale) & ~1);
-        int scaledH = Math.max(200, Math.round(nativeH * scale) & ~1);
+        int scaledW = Math.max(320, Math.round(nativeW * scale) & ~7);
+        int scaledH = Math.max(200, Math.round(nativeH * scale) & ~7);
         if (scaledW >= nativeW && scaledH >= nativeH) {
             deactivateIfNeeded();
             return;
@@ -270,6 +290,9 @@ public final class WorldUpscaler {
     }
 
     public static void endWorldPass() {
+        if (renderLevelDepth > 0 && --renderLevelDepth > 0) {
+            return;
+        }
         RenderTarget src = activeWorldTarget;
         RenderTarget dst = savedNativeTarget;
         activeWorldTarget = null;
@@ -282,6 +305,10 @@ public final class WorldUpscaler {
         }
 
         boolean restoreSrgb = GL11.glIsEnabled(GL30.GL_FRAMEBUFFER_SRGB);
+        int prevActiveTex = GlStateManager._getInteger(GL13.GL_ACTIVE_TEXTURE);
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+        int prevTex0 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int prevSampler0 = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
         try {
             BufferUploader.reset();
             ShaderInstance prevShader = RenderSystem.getShader();
@@ -298,6 +325,7 @@ public final class WorldUpscaler {
             RenderSystem.disableScissor();
             RenderSystem.colorMask(true, true, true, true);
 
+            GL33.glBindSampler(0, 0);
             int srcTex = src.getColorTextureId();
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
             GlStateManager._bindTexture(srcTex);
@@ -334,6 +362,19 @@ public final class WorldUpscaler {
                 GL20.glUniform2f(uEasuDstSize, (float) dst.width, (float) dst.height);
                 GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
             }
+
+            // Copy scaled world depth back into mainTarget so post-world depth readers stay aligned
+            if (src.getDepthTextureId() > 0 && dst.getDepthTextureId() > 0
+                    && src.frameBufferId != 0 && dst.frameBufferId != 0) {
+                GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, src.frameBufferId);
+                GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, dst.frameBufferId);
+                GL30.glBlitFramebuffer(
+                        0, 0, src.width, src.height,
+                        0, 0, dst.width, dst.height,
+                        GL11.GL_DEPTH_BUFFER_BIT,
+                        GL11.GL_NEAREST
+                );
+            }
         } catch (Throwable t) {
             RenderPulsePlatform.LOGGER.error("WorldUpscaler FSR1 pass failed; disabling.", t);
             initFailed = true;
@@ -342,8 +383,10 @@ public final class WorldUpscaler {
             if (restoreSrgb) {
                 GL11.glEnable(GL30.GL_FRAMEBUFFER_SRGB);
             }
+            GL33.glBindSampler(0, prevSampler0);
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-            GlStateManager._bindTexture(0);
+            GlStateManager._bindTexture(prevTex0);
+            GlStateManager._activeTexture(prevActiveTex);
             GlStateManager._glBindVertexArray(0);
             GlStateManager._glUseProgram(0);
             RenderSystem.defaultBlendFunc();
@@ -356,6 +399,7 @@ public final class WorldUpscaler {
     }
 
     public static void ensureEnded() {
+        renderLevelDepth = 0;
         offscreenTargetBound = false;
         offscreenFboId = -1;
         if (activeWorldTarget == null && savedNativeTarget == null) {

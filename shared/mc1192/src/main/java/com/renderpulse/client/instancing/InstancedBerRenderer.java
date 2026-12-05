@@ -200,6 +200,8 @@ public final class InstancedBerRenderer {
         return RenderPulseConfigData.masterEnabled
                 && RenderPulseConfigData.enableGpuInstancing
                 && !initFailed
+                && !RenderPulsePlatform.isVulkanModPresent()
+                && !com.renderpulse.client.RenderPassContext.isNestedOrPortalPass()
                 && !OculusCompat.isShaderPackInUse();
     }
 
@@ -263,7 +265,8 @@ public final class InstancedBerRenderer {
         if (BerCullingHelper.isNonMainWorldBlockEntity(be)) return false;
         if (!isEligibleType(be.getType())) return false;
 
-        // Dynamic state guards: fall back to vanilla during animations or per-instance custom skins
+        // Dynamic state guards: fall back to vanilla during animations, custom CIT names, or custom skins
+        if (be instanceof net.minecraft.world.Nameable named && named.hasCustomName()) return false;
         if (be instanceof LidBlockEntity lid && lid.getOpenNess(partialTick) > 0.001f) return false;
         if (be instanceof ShulkerBoxBlockEntity shulker && shulker.getProgress(partialTick) > 0.001f) return false;
         if (be instanceof BellBlockEntity bell && bell.shaking) return false;
@@ -347,15 +350,19 @@ public final class InstancedBerRenderer {
         int prevActiveTex = GlStateManager._getInteger(GL13.GL_ACTIVE_TEXTURE);
         GlStateManager._activeTexture(GL13.GL_TEXTURE0);
         int prevTex0 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int prevSampler0 = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
         GlStateManager._activeTexture(GL13.GL_TEXTURE1);
         int prevTex1 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int prevSampler1 = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
         boolean prevCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
         boolean lightLayerOn = false;
 
         try {
             BufferUploader.reset();
+            GL33.glBindSampler(0, 0);
+            GL33.glBindSampler(1, 0);
             RenderTarget wt = WorldUpscaler.getActiveWorldTarget();
-            if (wt != null) {
+            if (wt != null && WorldUpscaler.isMainWorldDrawActive()) {
                 GlStateManager._viewport(0, 0, wt.viewWidth, wt.viewHeight);
             }
             RenderSystem.enableDepthTest();
@@ -462,6 +469,8 @@ public final class InstancedBerRenderer {
             if (lightLayerOn) {
                 mc.gameRenderer.lightTexture().turnOffLightLayer();
             }
+            GL33.glBindSampler(1, prevSampler1);
+            GL33.glBindSampler(0, prevSampler0);
             GlStateManager._activeTexture(GL13.GL_TEXTURE1);
             GlStateManager._bindTexture(prevTex1);
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);

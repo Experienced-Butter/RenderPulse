@@ -72,9 +72,13 @@ public class RenderPulseMod {
         });
         modBus.addListener((ModConfigEvent.Reloading e) -> {
             if (e.getConfig().getSpec() == NeoForgeConfigBridge.CLIENT_SPEC) {
-                NeoForgeConfigBridge.syncFromSpec();
-                BerCullingHelper.invalidateCache();
-                GpuHudCache.invalidate();
+                RenderSystem.recordRenderCall(() -> {
+                    NeoForgeConfigBridge.syncFromSpec();
+                    BerCullingHelper.invalidateCache();
+                    BerMeshCacheManager.invalidateAll();
+                    HiZOcclusionCuller.invalidateDepthCache();
+                    GpuHudCache.invalidate();
+                });
             }
         });
         modBus.addListener((RegisterKeyMappingsEvent e) -> {
@@ -110,6 +114,11 @@ public class RenderPulseMod {
                 layer.render(gg, tracker);
                 gg.flush();
             } finally {
+                RenderSystem.defaultBlendFunc();
+                RenderSystem.disableBlend();
+                RenderSystem.depthMask(true);
+                RenderSystem.depthFunc(GL11.GL_LEQUAL);
+                RenderSystem.enableCull();
                 RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
             }
         });
@@ -134,24 +143,28 @@ public class RenderPulseMod {
         bus.addListener((RegisterClientCommandsEvent e) -> RenderPulseCommands.register(e.getDispatcher()));
 
         bus.addListener(EventPriority.HIGH, (RenderLevelStageEvent e) -> {
-            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
+            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES
+                    && !com.renderpulse.client.RenderPassContext.isNestedOrPortalPass()) {
                 BerMeshCacheManager.onRenderLevelStageOpaque(
                         e.getCamera(), e.getModelViewMatrix(), e.getProjectionMatrix());
             }
         });
         bus.addListener(EventPriority.NORMAL, (RenderLevelStageEvent e) -> {
-            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
+            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES
+                    && !com.renderpulse.client.RenderPassContext.isNestedOrPortalPass()) {
                 InstancedBerRenderer.onRenderLevelStage(
                         e.getModelViewMatrix(), e.getProjectionMatrix());
             }
         });
         bus.addListener(EventPriority.LOW, (RenderLevelStageEvent e) -> {
-            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
+            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES
+                    && !com.renderpulse.client.RenderPassContext.isNestedOrPortalPass()) {
                 HiZOcclusionCuller.onAfterBlockEntitiesStage();
             }
         });
         bus.addListener((RenderLevelStageEvent e) -> {
-            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS
+                    && !com.renderpulse.client.RenderPassContext.isNestedOrPortalPass()) {
                 BerMeshCacheManager.onRenderLevelStageTranslucent(
                         e.getCamera(), e.getModelViewMatrix(), e.getProjectionMatrix());
             }

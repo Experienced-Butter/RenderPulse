@@ -96,17 +96,19 @@ public final class BerMeshCacheManager {
         String rejectReason;
         long hash1;
         long probeFrame;
+        long probeGameTime;
         BlockState stateAtProbe;
         int lightAtProbe;
         long sectionKey;
         long nextRetryFrame;
         long lastAuditFrame;
 
-        ProbeRecord(State state, String typeId, long hash1, long probeFrame, BlockState stateAtProbe, int lightAtProbe, long sectionKey) {
+        ProbeRecord(State state, String typeId, long hash1, long probeFrame, long probeGameTime, BlockState stateAtProbe, int lightAtProbe, long sectionKey) {
             this.state = state;
             this.typeId = typeId;
             this.hash1 = hash1;
             this.probeFrame = probeFrame;
+            this.probeGameTime = probeGameTime;
             this.stateAtProbe = stateAtProbe;
             this.lightAtProbe = lightAtProbe;
             this.sectionKey = sectionKey;
@@ -140,6 +142,7 @@ public final class BerMeshCacheManager {
     private static int auditsThisFrame = 0;
     private static boolean capturing = false;
     private static boolean lastShaderActive = false;
+    private static String lastShaderPackName = "";
     private static ClientLevel lastLevel = null;
     private static boolean disabledOnError = false;
     private static int captureWarnLogsLeft = 5;
@@ -210,17 +213,22 @@ public final class BerMeshCacheManager {
     public static boolean isActive() {
         return !disabledOnError
                 && RenderPulseConfigData.masterEnabled
-                && RenderPulseConfigData.enableBerMeshCache;
+                && RenderPulseConfigData.enableBerMeshCache
+                && !RenderPulsePlatform.isVulkanModPresent()
+                && !com.renderpulse.client.RenderPassContext.isNestedOrPortalPass();
     }
 
     public static void onFrameStart() {
         ShadowBerCacheBridge.resetShadowPassActive();
         ClientLevel curLevel = Minecraft.getInstance().level;
         boolean shaderNow = OculusCompat.isShaderPackInUse();
-        if (shaderNow != lastShaderActive || curLevel != lastLevel) {
+        String curPack = shaderNow ? OculusCompat.getCurrentShaderPackName() : "";
+        if (shaderNow != lastShaderActive || !curPack.equals(lastShaderPackName) || curLevel != lastLevel) {
             lastShaderActive = shaderNow;
+            lastShaderPackName = curPack;
             lastLevel = curLevel;
             invalidateAll();
+            ShadowBerCacheBridge.resetErrorFlag();
         }
         if (!shaderNow && ShadowBerCacheBridge.isLastShadowPassActive()) {
             ShadowBerCacheBridge.clearTelemetryWhenNoShaders();
@@ -321,7 +329,7 @@ public final class BerMeshCacheManager {
                     rec = null;
                 }
                 case PROBE_1 -> {
-                    if ((currentFrame - rec.probeFrame) < 2L) {
+                    if ((currentFrame - rec.probeFrame) < 2L || (lvl.getGameTime() - rec.probeGameTime) < 2L) {
                         return false;
                     }
                 }
@@ -338,21 +346,22 @@ public final class BerMeshCacheManager {
         String typeId = RenderPulseProfiler.getTypeId(be.getType());
         BerCaptureSource.CaptureResult result = captureBlockEntity(be, renderer, partialTick);
         captureNsThisFrame += (System.nanoTime() - capT0);
+        long curGameTime = lvl.getGameTime();
         if (result == null || result.unsupported()) {
-            ProbeRecord b = new ProbeRecord(State.BYPASS_UNSUPPORTED, typeId, 0L, currentFrame, curState, curLight, 0L);
+            ProbeRecord b = new ProbeRecord(State.BYPASS_UNSUPPORTED, typeId, 0L, currentFrame, curGameTime, curState, curLight, 0L);
             b.rejectReason = (result != null && result.rejectReason() != null) ? result.rejectReason() : "null_result";
             PROBES.put(posLong, b);
             return false;
         }
         if (result.slices().isEmpty()) {
-            ProbeRecord b = new ProbeRecord(State.BYPASS_EMPTY, typeId, 0L, currentFrame, curState, curLight, 0L);
+            ProbeRecord b = new ProbeRecord(State.BYPASS_EMPTY, typeId, 0L, currentFrame, curGameTime, curState, curLight, 0L);
             PROBES.put(posLong, b);
             return false;
         }
 
         if (rec == null) {
             long secKey = SectionPos.asLong(pos);
-            PROBES.put(posLong, new ProbeRecord(State.PROBE_1, typeId, result.contentHash(), currentFrame, curState, curLight, secKey));
+            PROBES.put(posLong, new ProbeRecord(State.PROBE_1, typeId, result.contentHash(), currentFrame, curGameTime, curState, curLight, secKey));
             return false;
         }
 
@@ -441,6 +450,14 @@ public final class BerMeshCacheManager {
                 org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL30.GL_RASTERIZER_DISCARD);
             }
             boolean glDirty = false;
+            if (GlStateManager._getInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM) != prevProgram) {
+                glDirty = true;
+                ShaderInstance activeShader = RenderSystem.getShader();
+                if (activeShader != null) {
+                    activeShader.clear();
+                }
+                GlStateManager._glUseProgram(prevProgram);
+            }
             int curDrawFbo = GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
             int curReadFbo = GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
             if (curDrawFbo != prevDrawFbo || curReadFbo != prevReadFbo) {
@@ -451,14 +468,6 @@ public final class BerMeshCacheManager {
                     GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
                     GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
                 }
-            }
-            if (GlStateManager._getInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM) != prevProgram) {
-                glDirty = true;
-                ShaderInstance activeShader = RenderSystem.getShader();
-                if (activeShader != null) {
-                    activeShader.clear();
-                }
-                GlStateManager._glUseProgram(prevProgram);
             }
             if (glDirty) {
                 BufferUploader.reset();
@@ -630,7 +639,7 @@ public final class BerMeshCacheManager {
         try {
             BufferUploader.reset();
             RenderTarget wt = WorldUpscaler.getActiveWorldTarget();
-            if (wt != null) {
+            if (wt != null && WorldUpscaler.isMainWorldDrawActive()) {
                 GlStateManager._viewport(0, 0, wt.viewWidth, wt.viewHeight);
             }
             for (Map.Entry<RenderType, List<CachedBerSection>> e : buckets.entrySet()) {
@@ -705,7 +714,7 @@ public final class BerMeshCacheManager {
 
     public static void invalidatePos(long posLong) {
         ProbeRecord removed = PROBES.remove(posLong);
-        if (removed != null && removed.sectionKey != 0L) {
+        if (removed != null && removed.state == State.STATIC_CACHED) {
             evictFromSection(posLong, removed.sectionKey);
         }
     }
@@ -787,15 +796,19 @@ public final class BerMeshCacheManager {
                 || be instanceof EnchantmentTableBlockEntity
                 || be instanceof SpawnerBlockEntity
                 || be instanceof TheEndPortalBlockEntity
-                || be instanceof ConduitBlockEntity) {
+                || be instanceof ConduitBlockEntity
+                || be instanceof net.minecraft.world.level.block.entity.BannerBlockEntity
+                || be instanceof net.minecraft.world.level.block.entity.BrushableBlockEntity
+                || be instanceof net.minecraft.world.level.block.piston.PistonMovingBlockEntity) {
             return true;
         }
         if (be instanceof net.minecraft.world.level.block.entity.LidBlockEntity lid && lid.getOpenNess(partialTick) > 0.001f) return true;
         if (be instanceof ShulkerBoxBlockEntity shulker && shulker.getProgress(partialTick) > 0.001f) return true;
         if (be instanceof BellBlockEntity bell && bell.shaking) return true;
-        if (be instanceof SkullBlockEntity) {
+        if (be instanceof SkullBlockEntity skull) {
+            if (skull.getAnimation(partialTick) > 0.001f) return true;
             String blockId = String.valueOf(BuiltInRegistries.BLOCK.getKey(be.getBlockState().getBlock()));
-            if (blockId.contains("dragon")) return true;
+            if (blockId.contains("dragon") || blockId.contains("piglin")) return true;
         }
         return false;
     }

@@ -62,11 +62,12 @@ public abstract class OculusShadowRendererMixin {
             double camY,
             double camZ,
             float partialTick,
-            boolean onlyLightBlockEntities,
+            boolean hasEntityFrustum,
             CallbackInfoReturnable<Integer> cir
     ) {
         renderpulse$shadowBerStartNs = System.nanoTime();
-        ShadowBerCacheBridge.beginShadowBlockEntities(camX, camY, camZ, onlyLightBlockEntities);
+        // Oculus 1.6.x 7th parameter is hasEntityFrustum (not onlyLightBlockEntities); always enable shadow BER reuse.
+        ShadowBerCacheBridge.beginShadowBlockEntities(camX, camY, camZ, false);
     }
 
     @Inject(

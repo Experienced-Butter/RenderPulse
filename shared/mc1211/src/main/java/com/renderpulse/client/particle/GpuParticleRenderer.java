@@ -226,6 +226,7 @@ public final class GpuParticleRenderer {
         return RenderPulseConfigData.masterEnabled
                 && RenderPulseConfigData.enableGpuParticles
                 && !initFailed
+                && !RenderPulsePlatform.isVulkanModPresent()
                 && !OculusCompat.isShaderPackInUse();
     }
 
@@ -233,13 +234,26 @@ public final class GpuParticleRenderer {
         return capturing;
     }
 
+    private static boolean ringBegunThisFrame = false;
+
     public static void onFrameStart() {
+        if (ringBegunThisFrame) {
+            RING.endFrame();
+            ringBegunThisFrame = false;
+        }
         lastParticlesCount = accParticlesThisFrame;
         lastDrawCount = accDrawsThisFrame;
         accParticlesThisFrame = 0;
         accDrawsThisFrame = 0;
         capturing = false;
         renderDepth = 0;
+    }
+
+    public static void onFrameEnd() {
+        if (ringBegunThisFrame) {
+            RING.endFrame();
+            ringBegunThisFrame = false;
+        }
     }
 
     public static void beginParticlePass() {
@@ -286,19 +300,26 @@ public final class GpuParticleRenderer {
         }
 
         Minecraft mc = Minecraft.getInstance();
-        RING.beginFrame();
+        if (!ringBegunThisFrame) {
+            RING.beginFrame();
+            ringBegunThisFrame = true;
+        }
 
         int prevProgram = GlStateManager._getInteger(GL20.GL_CURRENT_PROGRAM);
         int prevActiveTex = GlStateManager._getInteger(GL13.GL_ACTIVE_TEXTURE);
         GlStateManager._activeTexture(GL13.GL_TEXTURE0);
         int prevTex0 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int prevSampler0 = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
         GlStateManager._activeTexture(GL13.GL_TEXTURE1);
         int prevTex1 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int prevSampler1 = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
         boolean prevCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
         boolean lightLayerOn = false;
 
         try {
             BufferUploader.reset();
+            GL33.glBindSampler(0, 0);
+            GL33.glBindSampler(1, 0);
             RenderSystem.enableDepthTest();
             RenderSystem.disableCull();
 
@@ -360,18 +381,20 @@ public final class GpuParticleRenderer {
             if (TRANSLUCENT_BATCH.count() > 0) {
                 RenderSystem.depthMask(true);
                 RenderSystem.enableBlend();
+                RenderSystem.blendEquation(org.lwjgl.opengl.GL14.GL_FUNC_ADD);
                 RenderSystem.defaultBlendFunc();
-                GL20.glUniform1f(uAlphaCutoffLoc, 0.1f);
+                GL20.glUniform1f(uAlphaCutoffLoc, 0.00392f);
                 drawBatch(TRANSLUCENT_BATCH);
             }
         } catch (Throwable t) {
             RenderPulsePlatform.LOGGER.error("GPU Particle Renderer failed; disabling.", t);
             initFailed = true;
         } finally {
-            RING.endFrame();
             if (lightLayerOn) {
                 mc.gameRenderer.lightTexture().turnOffLightLayer();
             }
+            GL33.glBindSampler(1, prevSampler1);
+            GL33.glBindSampler(0, prevSampler0);
             GlStateManager._activeTexture(GL13.GL_TEXTURE1);
             GlStateManager._bindTexture(prevTex1);
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
@@ -416,6 +439,7 @@ public final class GpuParticleRenderer {
     }
 
     public static void destroyResources() {
+        ringBegunThisFrame = false;
         RING.destroy();
         if (vao != 0) {
             GL30.glDeleteVertexArrays(vao);

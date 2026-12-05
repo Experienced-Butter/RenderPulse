@@ -1,9 +1,9 @@
-# RenderPulse v3.0.6
+# RenderPulse v3.0.7
 
 100% client-side visual rendering performance optimizer for late-game Minecraft tech & shader modpacks (**ATM9 / ATM10 / CTI / Create / Mekanism / AE2**).  
-**Zero server TPS, MSPT, machine tick speed, pipe transfer rate, or item pickup side effects.**
+**Zero server TPS, MSPT, machine tick speed, pipe transfer rate, or item pickup side effects** *(and safe if accidentally placed in a dedicated server `mods/` folder)*.
 
-100% 纯客户端渲染管线性能优化模组，专为后期科技/光影重型整合包设计，**绝不修改服务端 TPS、MSPT、机器产能、管道流速或物品拾取逻辑**。
+100% 纯客户端渲染管线性能优化模组，专为后期科技/光影重型整合包设计，**绝不修改服务端 TPS、MSPT、机器产能、管道流速或物品拾取逻辑**（误放入独立服务端 `mods/` 亦可安全跳过不崩溃）。
 
 ---
 
@@ -11,19 +11,19 @@
 
 | MC Version | Loader | Artifact | Verification Status |
 | :--- | :--- | :--- | :--- |
-| `1.19.2` | Forge | `renderpulse-forge-1.19.2-3.0.6.jar` | Live-tested in CTI (Oculus 1.6.9 + Embeddium 0.3.x + Create) + CI verified |
-| `1.20.1` | Forge | `renderpulse-forge-1.20.1-3.0.6.jar` | Live-verified in ATM9 (`bench_20261204_172525`) + CI & bytecode audited |
-| `1.20.1` | NeoForge | `renderpulse-neoforge-1.20.1-3.0.6.jar` | Compile, bytecode/refmap & CI verified (1.20.1 Forge-compatible bridge) |
-| `1.20.1` | Fabric | `renderpulse-fabric-1.20.1-3.0.6.jar` | Compile, Intermediary refmap & CI verified (Fabric API) |
-| `1.21.1` | NeoForge | `renderpulse-neoforge-1.21.1-3.0.6.jar` | Live-verified in ATM10 (`bench_20261203_220256`) + CI & bytecode audited |
-| `1.21.1` | Fabric | `renderpulse-fabric-1.21.1-3.0.6.jar` | Compile, Intermediary refmap & CI verified (Fabric API) |
-| `1.21.1` | Forge | `renderpulse-forge-1.21.1-3.0.6.jar` | Compile, bytecode & CI verified |
+| `1.19.2` | Forge | `renderpulse-forge-1.19.2-3.0.7.jar` | Live-tested lineage in CTI (Oculus 1.6.9 + Embeddium + Create) + `v3.0.7` bytecode/server-safety & CI verified |
+| `1.20.1` | Forge | `renderpulse-forge-1.20.1-3.0.7.jar` | Live-verified lineage in ATM9 (`bench_20261204_172525`) + `v3.0.7` bytecode/server-safety & CI verified |
+| `1.20.1` | NeoForge | `renderpulse-neoforge-1.20.1-3.0.7.jar` | Compile, bytecode/refmap, server-safety & CI verified (1.20.1 Forge-compatible bridge) |
+| `1.20.1` | Fabric | `renderpulse-fabric-1.20.1-3.0.7.jar` | Compile, Intermediary refmap & CI verified (Fabric API) |
+| `1.21.1` | NeoForge | `renderpulse-neoforge-1.21.1-3.0.7.jar` | Live-verified lineage in ATM10 (`bench_20261203_220256`) + `v3.0.7` bytecode & CI verified |
+| `1.21.1` | Fabric | `renderpulse-fabric-1.21.1-3.0.7.jar` | Compile, Intermediary refmap & CI verified (Fabric API) |
+| `1.21.1` | Forge | `renderpulse-forge-1.21.1-3.0.7.jar` | Compile, bytecode, server-safety & CI verified |
 
 ### Release Bundles / 按加载器分包下载
-- [`RenderPulse-v3.0.6-Forge.zip`](releases/v3.0.6/RenderPulse-v3.0.6-Forge.zip) — `1.19.2` + `1.20.1` + `1.21.1`
-- [`RenderPulse-v3.0.6-NeoForge.zip`](releases/v3.0.6/RenderPulse-v3.0.6-NeoForge.zip) — `1.20.1` + `1.21.1`
-- [`RenderPulse-v3.0.6-Fabric.zip`](releases/v3.0.6/RenderPulse-v3.0.6-Fabric.zip) — `1.20.1` + `1.21.1`
-- [`SHA256SUMS.txt`](releases/v3.0.6/SHA256SUMS.txt) — SHA-256 checksums for all 7 compiled JARs
+- [`RenderPulse-v3.0.7-Forge.zip`](releases/v3.0.7/RenderPulse-v3.0.7-Forge.zip) — `1.19.2` + `1.20.1` + `1.21.1`
+- [`RenderPulse-v3.0.7-NeoForge.zip`](releases/v3.0.7/RenderPulse-v3.0.7-NeoForge.zip) — `1.20.1` + `1.21.1`
+- [`RenderPulse-v3.0.7-Fabric.zip`](releases/v3.0.7/RenderPulse-v3.0.7-Fabric.zip) — `1.20.1` + `1.21.1`
+- [`SHA256SUMS.txt`](releases/v3.0.7/SHA256SUMS.txt) — SHA-256 checksums for all 7 compiled JARs
 
 ---
 
@@ -75,15 +75,16 @@ All benchmarks below were recorded with RenderPulse's stationary A/B runner (`/r
 
 ### 2. Optimization Mods & Shaders Compatibility / 常见优化模组与光影兼容说明
 
-| Mod / Shader | Behavior in RenderPulse `v3.0.6+` | Recommendation / Note |
+| Mod / Shader | Behavior in RenderPulse `v3.0.7+` | Recommendation / Note |
 | :--- | :--- | :--- |
-| **Sodium / Embeddium / Iris / Oculus** | Native complementary integration | Recommended core pair; BER shadow VBO reuse & Hi-Z hook directly into them. |
+| **Sodium / Embeddium / Iris (1.7 & 1.8) / Oculus (1.6 & 1.7)** | Native complementary integration | Recommended core pair; BER shadow VBO reuse & Hi-Z hook directly into them across 1.19.2–1.21.1. |
 | **Gnetum / Exordium** | **Auto-yields** RenderPulse HUD Cache (Mixin + runtime) | Keep both safely. *Note:* Gnetum 2.1.x on Forge 1.19.2 fails to match mod IDs for JARs with non-ASCII prefixes (e.g., `[Xaero的小地图]`), which can cause Xaero waypoint ghosting or YSM HUD flicker even with RenderPulse `OFF` — remove Chinese filename prefixes on those JARs or disable Gnetum if affected. |
-| **GGTU** (Frame-Gen / Upscaler) | **Auto-yields** RenderPulse 3D FSR 1.0 | Avoids dual-upscaler FBO/temporal-jitter conflicts automatically. |
+| **GGTU / ResolutionControl(+)** | **Auto-yields** RenderPulse 3D FSR 1.0 | Avoids dual-upscaler FBO/temporal-jitter conflicts automatically. |
 | **Flerovium** | **Auto-yields** RenderPulse GPU Particle batcher | Keeps BER VBO Cache, Shadow Reuse, Hi-Z, Entity Dedup, and 3D FSR active without particle Mixin clashes. |
-| **EntityCulling / ImmediatelyFast / ModernUI** | Coexists; individual toggles available in `F6` | EntityCulling overlaps with Hi-Z (diminishing returns when stacked); if any 2D UI tint/overexposure appears with custom UI mods, toggle `HUD Cache` in `F6`. |
-| **Path-Tracing / Voxel-GI Shaders** (`IterationRP / ITRP`, `Eclipse`, `Sundial`, `Rethinking Voxels`, `SEUS PTGI`) | **Auto-hardened** (Image Unit 0/1 save/restore + strict camera-rotation Chunk Hi-Z guard) | Eliminates compute image clobbering and dark-room edge sky-leak flashes on camera turns. If any edge flash persists under an experimental pack, disable `enableChunkHiZOcclusion` in config or toggle `GPU Hi-Z` in `F6`. |
-| **Create / Create: Aeronautics / Sable / VS2 / GeckoLib** | Native dynamic bypass + `SableCompat` SubLevel bridge + `GL_RASTERIZER_DISCARD` capture shield | Belts, contraptions, airships, and skeletal machines bypass static baking cleanly while overworld Chunk Hi-Z stays active. |
+| **VulkanMod / Vivecraft / Immersive Portals** | **Auto-bypassed** (VulkanMod disables GL pipelines; Vivecraft yields FSR/Hi-Z; Immersive Portals bypasses nested portal views) | Safe coexistence without crashes or broken reflections/portals. |
+| **ModernUI / ImmediatelyFast / TACZ / SlashBlade / CarryOn** | Native GL33 Sampler + Stencil isolation, `hud_batching` flush alignment, live TACZ gun HUD bypass, `noCulling` & non-main-world BER shields | Coexists cleanly out of the box; all sub-modules remain individually toggleable in `F6`. |
+| **Path-Tracing / Voxel-GI Shaders** (`IterationRP / ITRP`, `Eclipse`, `Sundial`, `Rethinking Voxels`, `SEUS PTGI`, `Continuum RT`, `NostalgiaVX`) | **Auto-hardened** (validated Image Unit 0/1 & depth-stencil mode restore + strict camera-rotation Chunk Hi-Z guard) | Eliminates compute image clobbering and dark-room edge sky-leak flashes on camera turns. If any edge flash persists under an experimental pack, disable `enableChunkHiZOcclusion` in config or toggle `GPU Hi-Z` in `F6`. |
+| **Create / Create: Aeronautics / Sable / VS2 / GeckoLib 3 & 4** | Native dynamic bypass + `SableCompat` SubLevel bridge + `GL_RASTERIZER_DISCARD` capture shield + instant `blockChanged` refresh | Belts, contraptions, airships, drawers, and skeletal machines update cleanly while overworld Chunk Hi-Z stays active. |
 
 ---
 

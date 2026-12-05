@@ -18,6 +18,6 @@ public abstract class GuiCacheTailMixin {
 
     @Inject(method = "render", at = @At("RETURN"))
     private void renderpulse$onGuiRenderReturn(GuiGraphics guiGraphics, DeltaTracker deltaTracker, CallbackInfo ci) {
-        GpuHudCache.onForgeGuiRenderReturn(guiGraphics, deltaTracker.getGameTimeDeltaPartialTick(false));
+        GpuHudCache.onForgeGuiRenderReturn(guiGraphics, deltaTracker);
     }
 }

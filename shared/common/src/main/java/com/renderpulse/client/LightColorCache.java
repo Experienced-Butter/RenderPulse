@@ -4,18 +4,17 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.renderpulse.config.RenderPulseConfigData;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.BlockAndTintGetter;
 
 /**
  * Per-tick render-thread spatial cache for LevelRenderer.getLightColor(level, pos).
- * Thread-safe (render-thread only).
+ * Non-recursive: queried on HEAD and populated on RETURN so other mods' Mixins on
+ * getLightColor execute at most once per cache miss.
  */
 public final class LightColorCache {
 
     private static final Long2IntOpenHashMap CACHE = new Long2IntOpenHashMap(4096);
-    private static boolean querying = false;
     private static Object lastLevel = null;
 
     static {
@@ -37,43 +36,46 @@ public final class LightColorCache {
         });
     }
 
-    public static int getOrBypass(BlockAndTintGetter level, BlockPos pos) {
-        if (querying || !RenderSystem.isOnRenderThread()) {
-            return Integer.MIN_VALUE;
+    private static boolean isEligible(BlockAndTintGetter level, BlockPos pos) {
+        if (!RenderSystem.isOnRenderThread()) {
+            return false;
         }
         if (!RenderPulseConfigData.masterEnabled
                 || !RenderPulseConfigData.enableLightColorCache) {
-            return Integer.MIN_VALUE;
+            return false;
         }
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || level != mc.level) {
-            return Integer.MIN_VALUE;
+            return false;
         }
         if (mc.level != lastLevel) {
             CACHE.clear();
             lastLevel = mc.level;
         }
         if (ModCompatRules.isShipyardBlockCoords(pos.getX(), pos.getZ())) {
+            return false;
+        }
+        if (SableCompat.hasPlotGridCheck()
+                && SableCompat.isInPlotGrid(mc.level, pos.getX() >> 4, pos.getZ() >> 4)) {
+            return false;
+        }
+        return true;
+    }
+
+    public static int getCached(BlockAndTintGetter level, BlockPos pos) {
+        if (!isEligible(level, pos)) {
             return Integer.MIN_VALUE;
         }
+        return CACHE.get(pos.asLong());
+    }
 
-        long key = pos.asLong();
-        int hit = CACHE.get(key);
-        if (hit != Integer.MIN_VALUE) {
-            return hit;
-        }
-
-        querying = true;
-        int computed;
-        try {
-            computed = LevelRenderer.getLightColor(level, pos);
-        } finally {
-            querying = false;
+    public static void store(BlockAndTintGetter level, BlockPos pos, int value) {
+        if (value == Integer.MIN_VALUE || !isEligible(level, pos)) {
+            return;
         }
         if (CACHE.size() > 16384) {
             CACHE.clear();
         }
-        CACHE.put(key, computed);
-        return computed;
+        CACHE.put(pos.asLong(), value);
     }
 }

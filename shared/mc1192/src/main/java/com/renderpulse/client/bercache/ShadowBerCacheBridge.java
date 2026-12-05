@@ -120,6 +120,8 @@ public final class ShadowBerCacheBridge {
         int drawCalls = 0;
         int prevDrawFbo = com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         int prevReadFbo = com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int[] prevVp = new int[4];
+        org.lwjgl.opengl.GL11.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, prevVp);
         boolean prevCull = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_CULL_FACE);
         try {
             BufferUploader.reset();
@@ -127,6 +129,7 @@ public final class ShadowBerCacheBridge {
                 RenderType rt = e.getKey();
                 List<CachedBerSection> list = e.getValue();
                 rt.setupRenderState();
+                restoreShadowFboAndViewport(prevDrawFbo, prevReadFbo, prevVp);
                 // Respect global shadow cull disable without forcing culling onto NO_CULL double-sided RenderTypes
                 if (!prevCull) {
                     RenderSystem.disableCull();
@@ -154,6 +157,7 @@ public final class ShadowBerCacheBridge {
                     }
                 } finally {
                     rt.clearRenderState();
+                    restoreShadowFboAndViewport(prevDrawFbo, prevReadFbo, prevVp);
                     if (prevCull) {
                         RenderSystem.enableCull();
                     } else {
@@ -171,17 +175,25 @@ public final class ShadowBerCacheBridge {
             shadowDisabledOnError = true;
             SHADOW_ACTIVE_SECTIONS.clear();
         } finally {
-            int curDraw = com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-            int curRead = com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
-            if (curDraw != prevDrawFbo || curRead != prevReadFbo) {
-                if (prevDrawFbo == prevReadFbo) {
-                    com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, prevDrawFbo);
-                } else {
-                    com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
-                    com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
-                }
-            }
+            restoreShadowFboAndViewport(prevDrawFbo, prevReadFbo, prevVp);
             BufferUploader.reset();
+        }
+    }
+
+    private static void restoreShadowFboAndViewport(int prevDrawFbo, int prevReadFbo, int[] prevVp) {
+        int curDraw = com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        int curRead = com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
+        if (curDraw != prevDrawFbo || curRead != prevReadFbo) {
+            if (prevDrawFbo == prevReadFbo) {
+                com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, prevDrawFbo);
+            } else {
+                com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
+                com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
+            }
+        }
+        if (prevVp[2] > 0 && prevVp[3] > 0) {
+            com.mojang.blaze3d.platform.GlStateManager._viewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+            org.lwjgl.opengl.GL11.glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
         }
     }
 

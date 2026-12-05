@@ -19,7 +19,7 @@ public abstract class GuiCacheMixin {
 
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void renderpulse$onGuiRenderHead(GuiGraphics guiGraphics, DeltaTracker deltaTracker, CallbackInfo ci) {
-        if (GpuHudCache.onForgeGuiRenderHead(guiGraphics, deltaTracker.getGameTimeDeltaPartialTick(false))) {
+        if (GpuHudCache.onForgeGuiRenderHead(guiGraphics, deltaTracker)) {
             ci.cancel();
         }
     }

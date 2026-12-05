@@ -1,5 +1,39 @@
 # Changelog
 
+## [3.0.7] - 2026-12-05
+
+### Pre-Release Ecosystem Compatibility Overhaul (10 P0 + 12 P1 + P2 Fixes Across All 7 Targets)
+
+#### Critical Stability, Dedicated Server Safety & Mod Compatibility Fixes (P0)
+- **Dedicated Server Safety (`1.19.2-forge`, `1.20.1-forge`, `1.20.1-neoforge`, `1.21.1-forge`)**:
+  - Extracted all client-only registrations, fields, and lambdas out of `RenderPulseMod` into `com.renderpulse.client.RenderPulseClientInit` (loaded strictly inside `FMLEnvironment.dist == Dist.CLIENT`) and added `displayTest="IGNORE_ALL_VERSION"` + `clientSideOnly=true` across Forge `mods.toml`, preventing `NoClassDefFoundError` if a JAR is dropped onto a dedicated server.
+- **Iris 1.7.x / 1.8.x & Legacy Oculus 1.6.x Shadow Compatibility (`mc1201`, `mc1211`, `mc1192`)**:
+  - Changed parameter 0 of `OculusShadowRendererMixin.renderBlockEntities` (`mc1201`/`mc1211`) to `@Coerce Object`, preventing startup `InvalidInjectionException` across Iris 1.7 (`BufferSource`) and Iris 1.8 (`RenderBuffers`).
+  - Added optional `OculusLegacyShadowRendererMixin` on `1.20.1` for Oculus/Iris 1.6.x (`net.coderbot.iris.pipeline.ShadowRenderer`), and fixed 1.19.2 Oculus 1.6.x passing `hasEntityFrustum` as `onlyLight` (restoring 1.19.2 shadow-pass BER VBO cache hits!).
+- **Xaero 1.21.1 / 25.x Signature Drift Protection (`XaeroWaypointsPassthroughMixin`, `GpuHudCache`)**:
+  - Switched `XaeroWaypointsPassthroughMixin` to explicit descriptors (both Mojmap/SRG and Fabric Intermediary, `require = 0`) and added full `DeltaTracker` + `float` dual-signature support on `1.21.1`.
+- **Anti-Blackscreen HUD Guard & GL33 Sampler / Stencil Isolation (`GpuHudCache`, `WorldUpscaler`, `HiZOcclusionCuller`, `InstancedBerRenderer`, `GpuParticleRenderer`)**:
+  - Added `GpuHudCache.ensureEnded()` in `GameRendererUpscaleMixin` `render` `RETURN` so external mods cancelling `Gui.render` can never trap the frame on `hudTarget`.
+  - Saved/unbound/restored OpenGL 3.3 Sampler Objects (`GL33.glBindSampler`) across all GPU passes, isolated `GL_STENCIL_TEST` + `glStencilMask(0xFF)` in `GpuHudCache`, and preserved `prevActiveTex` / `prevTex0` / `prevProgram` (fixing ModernUI black HUDs, TACZ scope stencil clipping, and Hi-Z sampler corruption).
+- **VulkanMod Auto-Bypass & macOS / OpenGL < 4.3 Safety**:
+  - Detected `vulkanmod` in `RenderPulseMixinPlugin` & runtime to cleanly disable all direct-GL mixins and pipelines; moved `GL.getCapabilities().OpenGL43` check ahead of any SSBO queries in `HiZOcclusionCuller` to eliminate `GL_INVALID_ENUM` on macOS / OpenGL 4.1 GPUs.
+- **Nested `renderLevel` & Camera/VR FBO Isolation + 3D FSR Depth Blit (`RenderPassContext`, `ImmersivePortalsCompat`, `WorldUpscaler`)**:
+  - Added `RenderPassContext` depth tracking + `ImmersivePortalsCompat` (`PortalRendering.isRendering()`) + `vivecraft` & `resolutioncontrol` / `resolutioncontrolplus` auto-yield; guarded `WorldUpscaler` against custom camera/replay FBOs (Exposure, ReplayMod, SecurityCraft), aligned scaled dimensions to 8px (`& ~7`), split `GameRendererUpscaleTailMixin` (`priority = 2000`) to avoid Iris color-space races, and blitted `GL_DEPTH_BUFFER_BIT` back into `mainTarget`.
+- **Fixed Origin Chunk `(0..15, 0..15, 0..15)` Ghost Block Entities & CarryOn/Preview BER Protection**:
+  - Replaced `removed.sectionKey != 0L` with `removed.state == State.STATIC_CACHED` in `BerMeshCacheManager.invalidatePos` (fixing `SectionPos.asLong(0,0,0) == 0L` collision).
+  - Hardened `BerCullingHelper.isNonMainWorldBlockEntity` with `be.isRemoved() || mc.level.getBlockEntity(pos) != be` so CarryOn carried chests, Litematica/Building Gadgets/Patchouli previews, and BEWLR item renders are never culled or cached.
+- **Thread-Safe Config Reload & `EmbeddiumChunkMixin` / `SodiumChunkMixin` NativeBuffer Leak Fix**:
+  - Queued `ModConfigEvent.Reloading` onto the render thread via `RenderSystem.recordRenderCall(...)` across all 5 Forge/NeoForge targets, invalidating all caches safely.
+  - Added `ChunkBuildOutput.isInstance` guard in `mc1201/EmbeddiumChunkMixin` and preserved already-polled `NativeBuffer` batches on exception across `mc1201`/`mc1211`.
+
+#### Popular Mod, Shader & Rendering Quality Fixes (P1 + P2)
+- **GeckoLib 3 (1.19.2), TACZ, SlashBlade & Create 6.0 Coverage**: Added `software.bernie.geckolib3.`, `tacz:` / `com.tacz.`, `slashblade:` / `mods.flammpfeil.slashblade.`, `create:package_frogport`, `minecraft:end_portal`, `minecraft:end_gateway`, and `minecraft:piston` rules; added live TACZ gun-holding HUD cache bypass (`IGun.mainHandHoldGun`).
+- **Accurate BER, Entity & Hi-Z Culling**: Respected `entity.noCulling`, skipped Hi-Z on `shouldRenderOffScreen` BERs, protected `RenderShape.INVISIBLE` non-model BERs, avoided shrinking >48m / default-unit boxes, and used camera-local coordinates for non-shadow entity distances.
+- **Faster BER Updates & High-FPS Probe Accuracy**: Required `>= 2` game ticks for `PROBE_1 -> STATIC_CACHED` (preventing 120+ FPS false freezes), hooked `LevelRenderer.blockChanged` for instant drawer/Mekanism/AE2/IE display refreshes, fixed `captureBlockEntity` shader-clear before FBO restore order, added `Banner` / `PiglinHead` / `Brushable` / `TrialSpawner` / `Vault` / wobbling `DecoratedPot` dynamic guards, and invalidated BER/Hi-Z caches immediately on shader-pack A → B or dimension switches.
+- **HUD, Particle, Shadow & Lighting Polish**:
+  - Fixed `GpuHudCache` 60 FPS `deferSlowFrame` throttling state changes, flushed `GuiGraphics`/`BufferSource` before FBO switches (ImmediatelyFast `hud_batching`), fixed `COMPOSITE_FRAG` darkening semi-transparent enchantment glints, enriched HUD fingerprint (armor, saturation, active effects, boss bars via `BossOverlayAccessor`, actionbar/title/highlight via `GuiHudAccessor`, attack cooldown, mount jump/HP, item NBT/`DataComponents`), and restored GL blend/cull/depth in YSM live hooks.
+  - Lowered translucent GPU particle alpha cutoff from `0.1f` to `0.00392f`, enforced `GL_FUNC_ADD`, advanced `1.21.1` particle ring buffer once per frame, saved/restored shadow viewport in `ShadowBerCacheBridge`, added `getPositionColorTexShader` to `mc1192`/`mc1201` `GameRendererSkyGuardMixin`, always saved validated Hi-Z Image Units 0/1 + `GL_DEPTH_STENCIL_TEXTURE_MODE` + rejected MSAA depth FBOs, skipped CIT custom-named chests in `InstancedBerRenderer`, detected `exordium.fabric.mixins.json`, added `continuum rt`/`nostalgiavx` path-tracing tokens, cleared deferred chunk queues on `setLevel`/`allChanged`, and refactored `LightColorCache` to non-recursive `HEAD`/`RETURN` with `SableCompat.isInPlotGrid`.
+
 ## [3.0.6] - 2026-12-05
 
 ### Compute / Path-Tracing Shader & Optimization Mod Compatibility Hardening (All 7 Targets)

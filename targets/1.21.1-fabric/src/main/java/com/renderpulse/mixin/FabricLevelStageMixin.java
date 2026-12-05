@@ -39,6 +39,9 @@ public abstract class FabricLevelStageMixin {
             Matrix4f projectionMatrix,
             CallbackInfo ci
     ) {
+        if (com.renderpulse.client.RenderPassContext.isNestedOrPortalPass()) {
+            return;
+        }
         BerMeshCacheManager.onRenderLevelStageOpaque(camera, frustumMatrix, projectionMatrix);
         InstancedBerRenderer.onRenderLevelStage(frustumMatrix, projectionMatrix);
         HiZOcclusionCuller.onAfterBlockEntitiesStage();
@@ -62,6 +65,9 @@ public abstract class FabricLevelStageMixin {
             Matrix4f projectionMatrix,
             CallbackInfo ci
     ) {
+        if (com.renderpulse.client.RenderPassContext.isNestedOrPortalPass()) {
+            return;
+        }
         BerMeshCacheManager.onRenderLevelStageTranslucent(camera, frustumMatrix, projectionMatrix);
     }
 }

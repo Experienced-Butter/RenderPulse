@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.renderpulse.platform.RenderPulsePlatform;
+import com.renderpulse.client.ImmersivePortalsCompat;
 import com.renderpulse.client.ModCompatRules;
 import com.renderpulse.client.OculusCompat;
 import com.renderpulse.client.SableCompat;
@@ -31,6 +32,7 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL32;
+import org.lwjgl.opengl.GL33;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
@@ -132,6 +134,8 @@ public final class HiZOcclusionCuller {
     private static int depthVerifyCountdown = 0;
     private static boolean cachedShaderState = false;
     private static Object cachedLevelRef = null;
+    private static Object lastBeginLevel = null;
+    private static String lastBeginPackName = "";
 
     static {
         BER_VIS.defaultReturnValue((byte) 1);
@@ -155,7 +159,10 @@ public final class HiZOcclusionCuller {
         return !unsupportedOrFailed
                 && RenderPulseConfigData.masterEnabled
                 && RenderPulseConfigData.enableGpuHiZOcclusion
-                && !OculusCompat.isRenderingShadows();
+                && !RenderPulsePlatform.isVulkanModPresent()
+                && !RenderPulsePlatform.isVivecraftPresent()
+                && !OculusCompat.isRenderingShadows()
+                && !com.renderpulse.client.RenderPassContext.isNestedOrPortalPass();
     }
 
     private static boolean loggedSubworldChunkYield = false;
@@ -208,6 +215,15 @@ public final class HiZOcclusionCuller {
             allowNearChunkOcclusionThisFrame = false;
             allowChunkOcclusionThisFrame = false;
             return;
+        }
+
+        Minecraft mc = Minecraft.getInstance();
+        Object curLvl = mc != null ? mc.level : null;
+        String curPack = OculusCompat.isShaderPackInUse() ? OculusCompat.getCurrentShaderPackName() : "";
+        if (curLvl != lastBeginLevel || !curPack.equals(lastBeginPackName)) {
+            lastBeginLevel = curLvl;
+            lastBeginPackName = curPack;
+            invalidateDepthCache();
         }
 
         Vec3 camPos = cam.getPosition();
@@ -292,6 +308,10 @@ public final class HiZOcclusionCuller {
     }
 
     private static int queryBoundDepthTexture(int fbo) {
+        // Reject multisampled FBOs whose depth attachment is GL_TEXTURE_2D_MULTISAMPLE
+        if (GL11.glGetInteger(GL13.GL_SAMPLES) > 1) {
+            return 0;
+        }
         int type = GL30.glGetFramebufferAttachmentParameteri(
                 GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
         if (type == GL11.GL_TEXTURE) {
@@ -458,43 +478,54 @@ public final class HiZOcclusionCuller {
         return false;
     }
 
+    private static boolean isValidImageRestore(int texName, int access, int fmt) {
+        return texName != 0
+                && GL11.glIsTexture(texName)
+                && fmt != 0
+                && (access == GL15.GL_READ_ONLY || access == GL15.GL_WRITE_ONLY || access == GL15.GL_READ_WRITE);
+    }
+
     private static boolean buildHiZPyramid(int depthTexId, int depthW, int depthH) {
         int prevProgram = GlStateManager._getInteger(GL20.GL_CURRENT_PROGRAM);
         int prevActiveTex = GlStateManager._getInteger(GL13.GL_ACTIVE_TEXTURE);
         GlStateManager._activeTexture(GL13.GL_TEXTURE0);
         int prevTex0 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int prevSampler0 = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
         int prevCmpMode = GL11.GL_NONE;
-        boolean saveImages = OculusCompat.isShaderPackInUse();
-        int prevImg0Name = 0, prevImg0Level = 0, prevImg0Layer = 0, prevImg0Access = GL15.GL_READ_ONLY, prevImg0Fmt = GL30.GL_R32F;
+        int prevDsMode = GL11.GL_DEPTH_COMPONENT;
+        int prevImg0Name = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_NAME, 0);
+        int prevImg0Level = 0, prevImg0Layer = 0, prevImg0Access = GL15.GL_READ_ONLY, prevImg0Fmt = GL30.GL_R32F;
         boolean prevImg0Layered = false;
-        int prevImg1Name = 0, prevImg1Level = 0, prevImg1Layer = 0, prevImg1Access = GL15.GL_READ_ONLY, prevImg1Fmt = GL30.GL_R32F;
+        if (prevImg0Name != 0) {
+            prevImg0Level = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LEVEL, 0);
+            prevImg0Layered = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LAYERED, 0) != 0;
+            prevImg0Layer = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LAYER, 0);
+            prevImg0Access = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_ACCESS, 0);
+            prevImg0Fmt = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_FORMAT, 0);
+        }
+        int prevImg1Name = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_NAME, 1);
+        int prevImg1Level = 0, prevImg1Layer = 0, prevImg1Access = GL15.GL_READ_ONLY, prevImg1Fmt = GL30.GL_R32F;
         boolean prevImg1Layered = false;
-        if (saveImages) {
-            prevImg0Name = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_NAME, 0);
-            if (prevImg0Name != 0) {
-                prevImg0Level = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LEVEL, 0);
-                prevImg0Layered = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LAYERED, 0) != 0;
-                prevImg0Layer = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LAYER, 0);
-                prevImg0Access = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_ACCESS, 0);
-                prevImg0Fmt = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_FORMAT, 0);
-            }
-            prevImg1Name = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_NAME, 1);
-            if (prevImg1Name != 0) {
-                prevImg1Level = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LEVEL, 1);
-                prevImg1Layered = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LAYERED, 1) != 0;
-                prevImg1Layer = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LAYER, 1);
-                prevImg1Access = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_ACCESS, 1);
-                prevImg1Fmt = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_FORMAT, 1);
-            }
+        if (prevImg1Name != 0) {
+            prevImg1Level = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LEVEL, 1);
+            prevImg1Layered = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LAYERED, 1) != 0;
+            prevImg1Layer = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LAYER, 1);
+            prevImg1Access = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_ACCESS, 1);
+            prevImg1Fmt = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_FORMAT, 1);
         }
         try {
             BufferUploader.reset();
+            GL33.glBindSampler(0, 0);
             GlStateManager._glUseProgram(mip0Prog);
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
             GlStateManager._bindTexture(depthTexId);
             prevCmpMode = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE);
             if (prevCmpMode != GL11.GL_NONE) {
                 GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, GL11.GL_NONE);
+            }
+            prevDsMode = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL43.GL_DEPTH_STENCIL_TEXTURE_MODE);
+            if (prevDsMode != GL11.GL_DEPTH_COMPONENT) {
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL43.GL_DEPTH_STENCIL_TEXTURE_MODE, GL11.GL_DEPTH_COMPONENT);
             }
             GL20.glUniform1i(uMip0DepthTex, 0);
             GL20.glUniform2i(uMip0DepthSize, depthW, depthH);
@@ -524,21 +555,27 @@ public final class HiZOcclusionCuller {
             unsupportedOrFailed = true;
             return false;
         } finally {
-            if (prevCmpMode != GL11.GL_NONE) {
+            if (prevCmpMode != GL11.GL_NONE || prevDsMode != GL11.GL_DEPTH_COMPONENT) {
                 GlStateManager._activeTexture(GL13.GL_TEXTURE0);
                 GlStateManager._bindTexture(depthTexId);
-                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, prevCmpMode);
+                if (prevCmpMode != GL11.GL_NONE) {
+                    GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, prevCmpMode);
+                }
+                if (prevDsMode != GL11.GL_DEPTH_COMPONENT) {
+                    GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL43.GL_DEPTH_STENCIL_TEXTURE_MODE, prevDsMode);
+                }
             }
-            if (prevImg0Name != 0 && GL11.glIsTexture(prevImg0Name)) {
+            if (isValidImageRestore(prevImg0Name, prevImg0Access, prevImg0Fmt)) {
                 GL42.glBindImageTexture(0, prevImg0Name, prevImg0Level, prevImg0Layered, prevImg0Layer, prevImg0Access, prevImg0Fmt);
             } else {
                 GL42.glBindImageTexture(0, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
             }
-            if (prevImg1Name != 0 && GL11.glIsTexture(prevImg1Name)) {
+            if (isValidImageRestore(prevImg1Name, prevImg1Access, prevImg1Fmt)) {
                 GL42.glBindImageTexture(1, prevImg1Name, prevImg1Level, prevImg1Layered, prevImg1Layer, prevImg1Access, prevImg1Fmt);
             } else {
                 GL42.glBindImageTexture(1, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
             }
+            GL33.glBindSampler(0, prevSampler0);
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
             GlStateManager._bindTexture(prevTex0);
             GlStateManager._activeTexture(prevActiveTex);
@@ -623,6 +660,7 @@ public final class HiZOcclusionCuller {
         int prevActiveTex = GlStateManager._getInteger(GL13.GL_ACTIVE_TEXTURE);
         GlStateManager._activeTexture(GL13.GL_TEXTURE0);
         int prevTex0 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int prevSampler0 = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
         int prevSsboGeneric = GlStateManager._getInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING);
         int prevSsbo0 = GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, 0);
         long prevSsbo0Start = GL32.glGetInteger64i(GL43.GL_SHADER_STORAGE_BUFFER_START, 0);
@@ -632,6 +670,7 @@ public final class HiZOcclusionCuller {
         long prevSsbo1Size = GL32.glGetInteger64i(GL43.GL_SHADER_STORAGE_BUFFER_SIZE, 1);
         try {
             BufferUploader.reset();
+            GL33.glBindSampler(0, 0);
             GlStateManager._glUseProgram(occProg);
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
             GlStateManager._bindTexture(hizTex);
@@ -679,6 +718,7 @@ public final class HiZOcclusionCuller {
                 GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, prevSsbo1);
             }
             GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, prevSsboGeneric);
+            GL33.glBindSampler(0, prevSampler0);
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
             GlStateManager._bindTexture(prevTex0);
             GlStateManager._activeTexture(prevActiveTex);
@@ -690,17 +730,17 @@ public final class HiZOcclusionCuller {
     private static boolean ensureResources() {
         if (unsupportedOrFailed) return false;
         if (initialized) return true;
+        GLCapabilities caps = GL.getCapabilities();
+        if (!caps.OpenGL43 || (!caps.OpenGL44 && !caps.GL_ARB_buffer_storage)) {
+            RenderPulsePlatform.LOGGER.info("OpenGL 4.3+ / Persistent SSBO not supported; Hi-Z compute culling disabled.");
+            unsupportedOrFailed = true;
+            return false;
+        }
         int prevActiveTex = GlStateManager._getInteger(GL13.GL_ACTIVE_TEXTURE);
         GlStateManager._activeTexture(GL13.GL_TEXTURE0);
         int prevTex0 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
         int prevSsboGeneric = GlStateManager._getInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING);
         try {
-            GLCapabilities caps = GL.getCapabilities();
-            if (!caps.OpenGL43 || (!caps.OpenGL44 && !caps.GL_ARB_buffer_storage)) {
-                RenderPulsePlatform.LOGGER.info("OpenGL 4.3+ / Persistent SSBO not supported; Hi-Z compute culling disabled.");
-                unsupportedOrFailed = true;
-                return false;
-            }
 
             mip0Prog = compileComputeProgram(HiZShaders.MIP0_COMP);
             downsampleProg = compileComputeProgram(HiZShaders.DOWNSAMPLE_COMP);
@@ -799,27 +839,31 @@ public final class HiZOcclusionCuller {
                 FENCES[i] = 0L;
             }
         }
-        int prevSsboGeneric = GlStateManager._getInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING);
-        if (aabbSsbo != 0) {
-            if (aabbMappedFloats != null) {
-                GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, aabbSsbo);
-                GL15.glUnmapBuffer(GL43.GL_SHADER_STORAGE_BUFFER);
+        if (aabbSsbo != 0 || visSsbo != 0) {
+            int oldAabb = aabbSsbo;
+            int oldVis = visSsbo;
+            int prevSsboGeneric = GlStateManager._getInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING);
+            if (aabbSsbo != 0) {
+                if (aabbMappedFloats != null) {
+                    GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, aabbSsbo);
+                    GL15.glUnmapBuffer(GL43.GL_SHADER_STORAGE_BUFFER);
+                }
+                GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+                GlStateManager._glDeleteBuffers(aabbSsbo);
+                aabbSsbo = 0;
             }
-            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
-            GlStateManager._glDeleteBuffers(aabbSsbo);
-            aabbSsbo = 0;
-        }
-        if (visSsbo != 0) {
-            if (visMappedInts != null) {
-                GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, visSsbo);
-                GL15.glUnmapBuffer(GL43.GL_SHADER_STORAGE_BUFFER);
+            if (visSsbo != 0) {
+                if (visMappedInts != null) {
+                    GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, visSsbo);
+                    GL15.glUnmapBuffer(GL43.GL_SHADER_STORAGE_BUFFER);
+                }
+                GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+                GlStateManager._glDeleteBuffers(visSsbo);
+                visSsbo = 0;
             }
-            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
-            GlStateManager._glDeleteBuffers(visSsbo);
-            visSsbo = 0;
-        }
-        if (prevSsboGeneric != 0) {
-            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, prevSsboGeneric);
+            if (prevSsboGeneric != 0 && prevSsboGeneric != oldAabb && prevSsboGeneric != oldVis) {
+                GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, prevSsboGeneric);
+            }
         }
         if (hizTex != 0) {
             GlStateManager._deleteTexture(hizTex);
@@ -846,6 +890,8 @@ public final class HiZOcclusionCuller {
         depthVerifyCountdown = 0;
         cachedShaderState = false;
         cachedLevelRef = null;
+        lastBeginLevel = null;
+        lastBeginPackName = "";
     }
 
     private static int compileComputeProgram(String src) {

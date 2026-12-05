@@ -17,12 +17,22 @@ public abstract class LevelRendererLightMixin {
             at = @At("HEAD"),
             cancellable = true
     )
-    private static void renderpulse$onGetLightColor(
+    private static void renderpulse$onGetLightColorHead(
             BlockAndTintGetter level, BlockPos pos, CallbackInfoReturnable<Integer> cir
     ) {
-        int cached = LightColorCache.getOrBypass(level, pos);
+        int cached = LightColorCache.getCached(level, pos);
         if (cached != Integer.MIN_VALUE) {
             cir.setReturnValue(cached);
         }
+    }
+
+    @Inject(
+            method = "getLightColor(Lnet/minecraft/world/level/BlockAndTintGetter;Lnet/minecraft/core/BlockPos;)I",
+            at = @At("RETURN")
+    )
+    private static void renderpulse$onGetLightColorReturn(
+            BlockAndTintGetter level, BlockPos pos, CallbackInfoReturnable<Integer> cir
+    ) {
+        LightColorCache.store(level, pos, cir.getReturnValueI());
     }
 }

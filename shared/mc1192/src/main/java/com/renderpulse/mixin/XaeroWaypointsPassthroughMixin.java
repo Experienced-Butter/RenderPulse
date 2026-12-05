@@ -11,13 +11,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /**
  * Excludes Xaero's Minimap in-world 2D waypoints from low-frequency GpuHudCache capture (MC 1.19.2)
  * and replays them at 100% native game FPS right under the composited HUD.
+ * Uses an explicit descriptor with require = 0 so future Xaero signature changes never crash startup.
  */
 @Pseudo
 @Mixin(targets = "xaero.common.events.ClientEvents", remap = false)
 public abstract class XaeroWaypointsPassthroughMixin {
 
     @Inject(
-            method = "handleRenderGameOverlayEventPre",
+            method = "handleRenderGameOverlayEventPre(Lcom/mojang/blaze3d/vertex/PoseStack;F)V",
             at = @At("HEAD"),
             cancellable = true,
             require = 0

@@ -8,7 +8,8 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Only enables EmbeddiumChunkMixin when Embeddium/Sodium is present in the modpack.
+ * Conditionally enables optional Embeddium, Oculus, and Xaero mixins while yielding
+ * cleanly to external HUD caches, particle renderers, or VulkanMod.
  */
 public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
 
@@ -18,6 +19,7 @@ public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
     private boolean xaeroMinimapPresent;
     private boolean externalHudCachePresent;
     private boolean externalParticleRendererPresent;
+    private boolean vulkanModPresent;
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -31,9 +33,13 @@ public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
                 || cl.getResource("gnetum.neoforge.mixins.json") != null
                 || cl.getResource("gnetum.fabric.mixins.json") != null
                 || cl.getResource("dev/tr7zw/exordium/ExordiumMod.class") != null
-                || cl.getResource("exordium.mixins.json") != null;
+                || cl.getResource("dev/tr7zw/exordium/Exordium.class") != null
+                || cl.getResource("exordium.mixins.json") != null
+                || cl.getResource("exordium.fabric.mixins.json") != null;
         externalParticleRendererPresent = cl.getResource("com/moepus/flerovium/MixinPlugin.class") != null
                 || cl.getResource("flerovium.mixins.json") != null;
+        vulkanModPresent = cl.getResource("net/vulkanmod/VulkanMod.class") != null
+                || cl.getResource("vulkanmod.mixins.json") != null;
     }
 
     @Override
@@ -43,6 +49,9 @@ public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (vulkanModPresent && isGlDependentMixin(mixinClassName)) {
+            return false;
+        }
         if (externalHudCachePresent && (
                 mixinClassName.endsWith("ForgeGuiCacheMixin")
                         || mixinClassName.endsWith("ForgeGuiCacheTailMixin")
@@ -74,6 +83,29 @@ public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
             return xaeroMinimapPresent;
         }
         return true;
+    }
+
+    private static boolean isGlDependentMixin(String mixinClassName) {
+        return mixinClassName.endsWith("GameRendererUpscaleMixin")
+                || mixinClassName.endsWith("GameRendererUpscaleTailMixin")
+                || mixinClassName.endsWith("GameRendererSkyGuardMixin")
+                || mixinClassName.endsWith("MinecraftGetTargetMixin")
+                || mixinClassName.endsWith("RenderTargetViewportMixin")
+                || mixinClassName.endsWith("VertexBufferUpscaleMixin")
+                || mixinClassName.endsWith("GlStateManagerBlendMixin")
+                || mixinClassName.endsWith("ForgeGuiCacheMixin")
+                || mixinClassName.endsWith("ForgeGuiCacheTailMixin")
+                || mixinClassName.endsWith("GuiCacheMixin")
+                || mixinClassName.endsWith("GuiCacheTailMixin")
+                || mixinClassName.endsWith("XaeroWaypointsPassthroughMixin")
+                || mixinClassName.endsWith("SingleQuadParticleMixin")
+                || mixinClassName.endsWith("ForgeParticleRenderMixin")
+                || mixinClassName.endsWith("NeoForgeParticleRenderMixin")
+                || mixinClassName.endsWith("ParticleAccessor")
+                || mixinClassName.endsWith("EmbeddiumHiZMixin")
+                || mixinClassName.endsWith("SodiumHiZMixin")
+                || mixinClassName.endsWith("OculusShadowRendererMixin")
+                || mixinClassName.endsWith("OculusLegacyShadowRendererMixin");
     }
 
     @Override

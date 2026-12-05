@@ -12,7 +12,7 @@ import java.util.function.Predicate;
 public final class RenderPulsePlatform {
 
     public static final String MOD_ID = "renderpulse";
-    public static final String VERSION = "3.0.6";
+    public static final String VERSION = "3.0.7";
     public static final Logger LOGGER = LogUtils.getLogger();
 
     private static String loaderName = "unknown";
@@ -28,6 +28,12 @@ public final class RenderPulsePlatform {
     private static String externalParticleRendererMod = null;
     private static volatile boolean physicsSubworldChecked = false;
     private static String physicsSubworldMod = null;
+    private static volatile boolean vulkanModChecked = false;
+    private static boolean vulkanModPresent = false;
+    private static volatile boolean vivecraftChecked = false;
+    private static boolean vivecraftPresent = false;
+    private static volatile boolean immersivePortalsChecked = false;
+    private static boolean immersivePortalsPresent = false;
 
     private RenderPulsePlatform() {}
 
@@ -51,6 +57,12 @@ public final class RenderPulsePlatform {
         externalParticleRendererMod = null;
         physicsSubworldChecked = false;
         physicsSubworldMod = null;
+        vulkanModChecked = false;
+        vulkanModPresent = false;
+        vivecraftChecked = false;
+        vivecraftPresent = false;
+        immersivePortalsChecked = false;
+        immersivePortalsPresent = false;
     }
 
     public static String getLoaderName() {
@@ -92,19 +104,59 @@ public final class RenderPulsePlatform {
     }
 
     /**
-     * Detects external temporal upscaling / frame-generation mods (e.g. GGTU) so RenderPulse
-     * yields its own 3D FSR 1.0 upscaler automatically instead of fighting over the main FBO.
+     * Detects external temporal upscaling / resolution-scaling mods (e.g. GGTU, ResolutionControl)
+     * so RenderPulse yields its own 3D FSR 1.0 upscaler automatically instead of fighting over the main FBO.
      */
     public static String getExternalUpscalerMod() {
         if (!externalUpscalerChecked) {
             if (isModLoaded("ggtu")) {
                 externalUpscalerMod = "ggtu";
+            } else if (isModLoaded("resolutioncontrol")) {
+                externalUpscalerMod = "resolutioncontrol";
+            } else if (isModLoaded("resolutioncontrolplus")) {
+                externalUpscalerMod = "resolutioncontrolplus";
+            } else if (isModLoaded("rescontrol")) {
+                externalUpscalerMod = "rescontrol";
             } else {
                 externalUpscalerMod = null;
             }
             externalUpscalerChecked = true;
         }
         return externalUpscalerMod;
+    }
+
+    /**
+     * Detects VulkanMod, which replaces Minecraft's OpenGL backend with Vulkan.
+     * All OpenGL-direct RenderPulse passes must stay disabled under VulkanMod.
+     */
+    public static boolean isVulkanModPresent() {
+        if (!vulkanModChecked) {
+            vulkanModPresent = isModLoaded("vulkanmod");
+            vulkanModChecked = true;
+        }
+        return vulkanModPresent;
+    }
+
+    /**
+     * Detects Vivecraft VR, which runs multi-eye stereo renderLevel passes and custom FBO swaps.
+     */
+    public static boolean isVivecraftPresent() {
+        if (!vivecraftChecked) {
+            vivecraftPresent = isModLoaded("vivecraft");
+            vivecraftChecked = true;
+        }
+        return vivecraftPresent;
+    }
+
+    /**
+     * Detects Immersive Portals, which executes recursive nested renderLevel passes for portal views.
+     */
+    public static boolean isImmersivePortalsPresent() {
+        if (!immersivePortalsChecked) {
+            immersivePortalsPresent = isModLoaded("imm_ptl_core") || isModLoaded("immersive_portals");
+            immersivePortalsChecked = true;
+        }
+        return immersivePortalsPresent;
     }
 
     /**
