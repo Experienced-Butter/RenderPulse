@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.renderpulse.platform.RenderPulsePlatform;
+import com.renderpulse.client.ModCompatRules;
 import com.renderpulse.client.OculusCompat;
 import com.renderpulse.config.RenderPulseConfigData;
 import it.unimi.dsi.fastutil.ints.Int2ByteOpenHashMap;
@@ -151,7 +152,20 @@ public final class HiZOcclusionCuller {
                 && !OculusCompat.isRenderingShadows();
     }
 
+    private static boolean loggedSubworldChunkYield = false;
+
     public static boolean isChunkHiZActive() {
+        String subworldMod = RenderPulsePlatform.getPhysicsSubworldMod();
+        if (subworldMod != null) {
+            if (!loggedSubworldChunkYield) {
+                loggedSubworldChunkYield = true;
+                RenderPulsePlatform.LOGGER.info(
+                        "Detected physics subworld mod '{}'; automatically yielding Chunk Hi-Z to keep subworld structures intact.",
+                        subworldMod
+                );
+            }
+            return false;
+        }
         return isActive() && RenderPulseConfigData.enableChunkHiZOcclusion;
     }
 
@@ -289,9 +303,12 @@ public final class HiZOcclusionCuller {
         if (!acceptingSubmissions || aabbMappedFloats == null || OculusCompat.isRenderingShadows()) {
             return false;
         }
+        if (ModCompatRules.isShipyardChunkCoords(chunkX, chunkZ)) {
+            return false;
+        }
         int cheb = Math.max(Math.abs(chunkX - frameCamSecX),
                 Math.max(Math.abs(chunkY - frameCamSecY), Math.abs(chunkZ - frameCamSecZ)));
-        if (cheb <= 1) {
+        if (cheb <= 1 || cheb > 64) {
             return false;
         }
         boolean allowed = (cheb >= 3) ? allowChunkOcclusionThisFrame : allowNearChunkOcclusionThisFrame;
@@ -329,6 +346,10 @@ public final class HiZOcclusionCuller {
 
     private static boolean testAndSubmit(long key, byte kind, AABB worldAabb) {
         if (!acceptingSubmissions || aabbMappedFloats == null) {
+            return false;
+        }
+        if (Math.abs(worldAabb.minX) >= ModCompatRules.SHIPYARD_BLOCK_THRESHOLD
+                || Math.abs(worldAabb.minZ) >= ModCompatRules.SHIPYARD_BLOCK_THRESHOLD) {
             return false;
         }
 

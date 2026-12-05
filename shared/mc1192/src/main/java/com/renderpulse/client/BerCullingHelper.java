@@ -86,6 +86,7 @@ public final class BerCullingHelper {
 
     private static final IdentityHashMap<BlockEntityType<?>, Category> CATEGORY_CACHE = new IdentityHashMap<>();
     private static final IdentityHashMap<BlockEntityType<?>, Boolean> PROXY_CACHE = new IdentityHashMap<>();
+    private static final IdentityHashMap<BlockEntityType<?>, Boolean> CREATE_SHADOW_CACHE = new IdentityHashMap<>();
 
     private static int lastConfigHash = 0;
     private static long lastHashCheckMs = 0L;
@@ -169,7 +170,18 @@ public final class BerCullingHelper {
     public static void invalidateCache() {
         CATEGORY_CACHE.clear();
         PROXY_CACHE.clear();
+        CREATE_SHADOW_CACHE.clear();
         lastHashCheckMs = 0L;
+    }
+
+    public static boolean isNonMainWorldBlockEntity(BlockEntity blockEntity) {
+        if (blockEntity == null) return true;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.level == null || blockEntity.getLevel() != mc.level) {
+            return true;
+        }
+        BlockPos pos = blockEntity.getBlockPos();
+        return ModCompatRules.isShipyardBlockCoords(pos.getX(), pos.getZ());
     }
 
     public static boolean isNeverCull(BlockEntity be) {
@@ -184,6 +196,7 @@ public final class BerCullingHelper {
         if (hash != lastConfigHash) {
             CATEGORY_CACHE.clear();
             PROXY_CACHE.clear();
+            CREATE_SHADOW_CACHE.clear();
             lastConfigHash = hash;
         }
     }
@@ -197,10 +210,15 @@ public final class BerCullingHelper {
         String id = RenderPulseProfiler.getTypeId(type);
         Category result = Category.DEFAULT;
 
-        for (String n : never) {
-            if (!n.isEmpty() && id.equals(n)) {
-                result = Category.NEVER_CULL;
-                break;
+        if (ModCompatRules.isBuiltinNeverCullId(id)) {
+            result = Category.NEVER_CULL;
+        }
+        if (result == Category.DEFAULT) {
+            for (String n : never) {
+                if (!n.isEmpty() && id.equals(n)) {
+                    result = Category.NEVER_CULL;
+                    break;
+                }
             }
         }
         if (result == Category.DEFAULT) {
@@ -211,7 +229,7 @@ public final class BerCullingHelper {
                 }
             }
         }
-        if (result == Category.DEFAULT) {
+        if (result == Category.DEFAULT && !ModCompatRules.isLegacyCreateDetailOverride(id)) {
             for (String prefix : detail) {
                 if (!prefix.isEmpty() && (id.equals(prefix) || id.startsWith(prefix))) {
                     result = Category.DETAIL;
@@ -221,6 +239,14 @@ public final class BerCullingHelper {
         }
         CATEGORY_CACHE.put(type, result);
         return result;
+    }
+
+    private static boolean isCreateShadowDetail(BlockEntityType<?> type) {
+        Boolean cached = CREATE_SHADOW_CACHE.get(type);
+        if (cached != null) return cached;
+        boolean res = ModCompatRules.isCreateShadowDetailId(RenderPulseProfiler.getTypeId(type));
+        CREATE_SHADOW_CACHE.put(type, res);
+        return res;
     }
 
     private static boolean isProxyEligible(BlockEntityType<?> type) {
@@ -247,7 +273,7 @@ public final class BerCullingHelper {
     }
 
     public static <T extends BlockEntity> Decision evaluate(T blockEntity, BlockEntityRenderer<T> renderer, Camera camera) {
-        if (!cachedMaster || !cachedBerEnabled) {
+        if (!cachedMaster || !cachedBerEnabled || isNonMainWorldBlockEntity(blockEntity)) {
             return Decision.RENDER_FULL;
         }
 
@@ -270,6 +296,8 @@ public final class BerCullingHelper {
                 if (distSq > 36.0) return Decision.CULL; // 6m cap; outer static block hull already casts pipe shadow
             } else if (category == Category.DETAIL) {
                 if (distSq > 144.0) return Decision.CULL; // 12m cap in shadow maps
+            } else if (isCreateShadowDetail(type)) {
+                if (distSq > 256.0) return Decision.CULL; // 16m cap for Create internal BER details in shadow maps
             } else if (isProxyEligible(type)) {
                 if (distSq > 324.0) return Decision.CULL; // 18m cap for chest/crystal shadows
             } else if (!renderer.shouldRenderOffScreen(blockEntity) && distSq > 1024.0) {

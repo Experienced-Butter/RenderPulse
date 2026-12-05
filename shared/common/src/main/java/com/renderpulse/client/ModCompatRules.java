@@ -1,0 +1,152 @@
+package com.renderpulse.client;
+
+/**
+ * Loader- and version-agnostic compatibility rules for dynamic mechanical & physics-subworld mods
+ * (Create & addons, Create: Aeronautics / Simulated, Valkyrien Skies 2 / Clockwork / Eureka).
+ */
+public final class ModCompatRules {
+
+    public static final int SHIPYARD_BLOCK_THRESHOLD = 10_000_000;
+    public static final int SHIPYARD_CHUNK_THRESHOLD = 600_000;
+
+    private static final String[] BUILTIN_NEVER_CULL_PREFIXES = {
+            "create:belt",
+            "create:contraption",
+            "aeronautics:",
+            "create_aeronautics:",
+            "simulated:",
+            "valkyrienskies:",
+            "vs_",
+            "clockwork:",
+            "eureka:",
+            "trackwork:"
+    };
+
+    private static final String[] CREATE_SHADOW_DETAIL_IDS = {
+            "create:fluid_tank",
+            "create:blaze_burner",
+            "create:basin",
+            "create:depot",
+            "create:funnel",
+            "create:chute",
+            "create:mechanical_crafter",
+            "create:spout",
+            "create:item_drain",
+            "create:mechanical_arm",
+            "create:deployer",
+            "create:steam_whistle",
+            "create:hose_pulley",
+            "create:elevator_pulley"
+    };
+
+    private static final String[] DYNAMIC_ECOSYSTEM_ID_PREFIXES = {
+            "create:",
+            "create_",
+            "createaddition:",
+            "createbigcannons:",
+            "createdieselgenerators:",
+            "createlowheated:",
+            "createoreexcavation:",
+            "createutilities:",
+            "createteleporters:",
+            "createframed:",
+            "createsifter:",
+            "createstuffadditions:",
+            "copycats:",
+            "railways:",
+            "interiors:",
+            "design_decor:",
+            "bellsandwhistles:",
+            "sliceanddice:",
+            "petrolsparts:",
+            "destroy:",
+            "tfmg:",
+            "aeronautics:",
+            "aero",
+            "simulated:",
+            "landlord:",
+            "offroad:",
+            "valkyrienskies:",
+            "vs_",
+            "clockwork:",
+            "eureka:",
+            "trackwork:",
+            "tournament:",
+            "drivebywire:",
+            "starlance:"
+    };
+
+    private static final String[] DYNAMIC_RENDERER_PKG_PREFIXES = {
+            "com.simibubi.create.",
+            "com.jozufozu.flywheel.",
+            "dev.engine_room.flywheel.",
+            "com.eriksonn.createaeronautics.",
+            "com.simibubi.simulated.",
+            "org.valkyrienskies.",
+            "dev.ryanhcode."
+    };
+
+    private ModCompatRules() {}
+
+    public static boolean isShipyardBlockCoords(int x, int z) {
+        return Math.abs(x) >= SHIPYARD_BLOCK_THRESHOLD || Math.abs(z) >= SHIPYARD_BLOCK_THRESHOLD;
+    }
+
+    public static boolean isShipyardChunkCoords(int chunkX, int chunkZ) {
+        return Math.abs(chunkX) >= SHIPYARD_CHUNK_THRESHOLD || Math.abs(chunkZ) >= SHIPYARD_CHUNK_THRESHOLD;
+    }
+
+    public static boolean isBuiltinNeverCullId(String id) {
+        if (id == null || id.isEmpty()) return false;
+        for (String p : BUILTIN_NEVER_CULL_PREFIXES) {
+            if (id.equals(p) || id.startsWith(p)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isLegacyCreateDetailOverride(String id) {
+        return "create:belt".equals(id)
+                || "create:funnel".equals(id)
+                || "create:chute".equals(id)
+                || "create:mechanical_crafter".equals(id);
+    }
+
+    public static boolean isCreateShadowDetailId(String id) {
+        if (id == null || id.isEmpty()) return false;
+        for (String s : CREATE_SHADOW_DETAIL_IDS) {
+            if (s.equals(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Identifies dynamic mechanical & physics-subworld BlockEntityRenderers (Create, Aeronautics, VS2
+     * and all addons extending Create's SafeBlockEntityRenderer/SmartBlockEntityRenderer) that rely on
+     * SuperByteBuffer, UV scrolling, internal inventory ticks, or subworld transforms and must never
+     * be frozen inside a static world-space VBO cache.
+     */
+    public static boolean isDynamicEcosystemBer(String typeId, Class<?> rendererClass) {
+        if (typeId != null && !typeId.isEmpty()) {
+            for (String p : DYNAMIC_ECOSYSTEM_ID_PREFIXES) {
+                if (typeId.equals(p) || typeId.startsWith(p)) {
+                    return true;
+                }
+            }
+        }
+        Class<?> cls = rendererClass;
+        while (cls != null && cls != Object.class) {
+            String name = cls.getName();
+            for (String pkg : DYNAMIC_RENDERER_PKG_PREFIXES) {
+                if (name.startsWith(pkg)) {
+                    return true;
+                }
+            }
+            cls = cls.getSuperclass();
+        }
+        return false;
+    }
+}

@@ -10,6 +10,7 @@ import com.renderpulse.platform.RenderPulsePlatform;
 import com.renderpulse.client.BerCullingHelper;
 import com.renderpulse.client.FrameBudgetTracker;
 import com.renderpulse.client.LightColorCache;
+import com.renderpulse.client.ModCompatRules;
 import com.renderpulse.client.OculusCompat;
 import com.renderpulse.client.RenderPulseProfiler;
 import com.renderpulse.client.upscale.WorldUpscaler;
@@ -127,6 +128,7 @@ public final class BerMeshCacheManager {
 
     private static final Long2ObjectOpenHashMap<ProbeRecord> PROBES = new Long2ObjectOpenHashMap<>();
     private static final Long2ObjectOpenHashMap<CachedBerSection> SECTIONS = new Long2ObjectOpenHashMap<>();
+    private static final java.util.IdentityHashMap<net.minecraft.world.level.block.entity.BlockEntityType<?>, Boolean> DYNAMIC_ECOSYSTEM_CACHE = new java.util.IdentityHashMap<>();
     private static final List<CachedBerSection> FRAME_ACTIVE_SECTIONS = new ArrayList<>();
     private static final List<CachedBerSection> TEMP_ACTIVE_SECTIONS = new ArrayList<>(64);
     private static final PoseStack CAPTURE_POSE = new PoseStack();
@@ -234,7 +236,10 @@ public final class BerMeshCacheManager {
     public static <T extends BlockEntity> boolean tryHandleCached(
             T be, BlockEntityRenderer<T> renderer, float partialTick
     ) {
-        if (capturing || !isActive()) {
+        if (capturing || !isActive() || BerCullingHelper.isNonMainWorldBlockEntity(be)) {
+            return false;
+        }
+        if (isDynamicEcosystemBer(be, renderer)) {
             return false;
         }
         if (OculusCompat.isRenderingShadows()) {
@@ -253,6 +258,9 @@ public final class BerMeshCacheManager {
         }
 
         Level lvl = be.getLevel();
+        if (lvl == null || lvl.getBlockEntity(pos) != be) {
+            return false;
+        }
         BlockState curState = be.getBlockState();
         int curLight = lvl != null ? LevelRenderer.getLightColor(lvl, pos) : 15728880;
         ProbeRecord rec = PROBES.get(posLong);
@@ -667,6 +675,16 @@ public final class BerMeshCacheManager {
                 SECTIONS.remove(sectionKey);
             }
         }
+    }
+
+    private static boolean isDynamicEcosystemBer(BlockEntity be, BlockEntityRenderer<?> renderer) {
+        net.minecraft.world.level.block.entity.BlockEntityType<?> type = be.getType();
+        Boolean cached = DYNAMIC_ECOSYSTEM_CACHE.get(type);
+        if (cached != null) return cached;
+        String id = RenderPulseProfiler.getTypeId(type);
+        boolean res = ModCompatRules.isDynamicEcosystemBer(id, renderer != null ? renderer.getClass() : null);
+        DYNAMIC_ECOSYSTEM_CACHE.put(type, res);
+        return res;
     }
 
     private static boolean isDynamicNow(BlockEntity be, float partialTick) {

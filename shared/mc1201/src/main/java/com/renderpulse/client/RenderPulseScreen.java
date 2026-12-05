@@ -87,9 +87,10 @@ public class RenderPulseScreen extends Screen {
         int colW = 162;
         int leftX = cx - colW - 3;
         int rightX = cx + 3;
+        boolean masterOn = RenderPulseConfigData.masterEnabled;
 
         addToggle(leftX, y, colW, rowH, "gui.renderpulse.opt.ber_cache", "gui.renderpulse.tip.ber_cache",
-                RenderPulseConfigData.enableBerMeshCache,
+                RenderPulseConfigData.enableBerMeshCache, masterOn,
                 v -> {
                     RenderPulseConfigData.enableBerMeshCache = v;
                     if (!v) {
@@ -98,7 +99,7 @@ public class RenderPulseScreen extends Screen {
                 });
 
         addToggle(rightX, y, colW, rowH, "gui.renderpulse.opt.hiz", "gui.renderpulse.tip.hiz",
-                RenderPulseConfigData.enableGpuHiZOcclusion,
+                RenderPulseConfigData.enableGpuHiZOcclusion, masterOn,
                 v -> {
                     RenderPulseConfigData.enableGpuHiZOcclusion = v;
                     RenderPulseConfigData.enableChunkHiZOcclusion = v;
@@ -107,14 +108,14 @@ public class RenderPulseScreen extends Screen {
         y += rowStep;
 
         addToggle(leftX, y, colW, rowH, "gui.renderpulse.opt.hud_cache", "gui.renderpulse.tip.hud_cache",
-                RenderPulseConfigData.enableGpuHudCache,
+                RenderPulseConfigData.enableGpuHudCache, masterOn,
                 v -> {
                     RenderPulseConfigData.enableGpuHudCache = v;
                     GpuHudCache.invalidate();
                 });
 
         addToggle(rightX, y, colW, rowH, "gui.renderpulse.opt.entity", "gui.renderpulse.tip.entity",
-                RenderPulseConfigData.enableEntityLodCulling,
+                RenderPulseConfigData.enableEntityLodCulling, masterOn,
                 v -> {
                     RenderPulseConfigData.enableEntityLodCulling = v;
                     RenderPulseConfigData.enableDenseEntityOptimization = v;
@@ -123,27 +124,27 @@ public class RenderPulseScreen extends Screen {
         y += rowStep;
 
         addToggle(leftX, y, colW, rowH, "gui.renderpulse.opt.chunk", "gui.renderpulse.tip.chunk",
-                RenderPulseConfigData.enableChunkRebuildCoalescing,
+                RenderPulseConfigData.enableChunkRebuildCoalescing, masterOn,
                 v -> {
                     RenderPulseConfigData.enableChunkRebuildCoalescing = v;
                     RenderPulseConfigData.enableChunkUploadPacing = v;
                 });
 
         addToggle(rightX, y, colW, rowH, "gui.renderpulse.opt.particle", "gui.renderpulse.tip.particle",
-                RenderPulseConfigData.enableParticleThinning,
+                RenderPulseConfigData.enableParticleThinning, masterOn,
                 v -> RenderPulseConfigData.enableParticleThinning = v);
 
         y += rowStep;
 
         addToggle(leftX, y, colW, rowH, "gui.renderpulse.opt.shadow", "gui.renderpulse.tip.shadow",
-                RenderPulseConfigData.enableShadowPassCulling,
+                RenderPulseConfigData.enableShadowPassCulling, masterOn,
                 v -> {
                     RenderPulseConfigData.enableShadowPassCulling = v;
                     RenderPulseConfigData.enableShadowBerMeshCache = v;
                 });
 
         addToggle(rightX, y, colW, rowH, "gui.renderpulse.opt.hud", "gui.renderpulse.tip.hud",
-                RenderPulseConfigData.showProfilerHud,
+                RenderPulseConfigData.showProfilerHud, true,
                 v -> {
                     RenderPulseConfigData.showProfilerHud = v;
                     GpuHudCache.invalidate();
@@ -153,13 +154,14 @@ public class RenderPulseScreen extends Screen {
 
         // 3D-Only Offscreen FSR 1.0 Upscaler Row (UI stays 100% native resolution)
         Button upscaleBtn = Button.builder(
-                upscaleLabel(RenderPulseConfigData.upscaleMode), b -> {
+                upscaleLabel(RenderPulseConfigData.upscaleMode, masterOn), b -> {
             RenderPulseConfigData.UpscaleMode next = RenderPulseConfigData.upscaleMode.next();
             RenderPulseConfigData.upscaleMode = next;
             RenderPulsePlatform.saveConfig();
             HiZOcclusionCuller.invalidateDepthCache();
-            b.setMessage(upscaleLabel(next));
+            b.setMessage(upscaleLabel(next, true));
         }).bounds(leftX, y, colW, rowH).build();
+        upscaleBtn.active = masterOn;
         registerTooltip(addRenderableWidget(upscaleBtn), "gui.renderpulse.tip.upscale");
 
         SimpleSlider sharpnessSlider = new SimpleSlider(
@@ -167,6 +169,7 @@ public class RenderPulseScreen extends Screen {
                 0.0, 1.0, RenderPulseConfigData.upscaleSharpness, 0.05,
                 val -> Component.translatable("gui.renderpulse.slider.sharpness").append(Math.round(val * 100.0) + "%"),
                 val -> RenderPulseConfigData.upscaleSharpness = Math.round(val * 20.0) / 20.0);
+        sharpnessSlider.active = masterOn;
         registerTooltip(addRenderableWidget(sharpnessSlider), "gui.renderpulse.tip.slider.sharpness");
 
         y += rowStep;
@@ -177,6 +180,7 @@ public class RenderPulseScreen extends Screen {
                 8.0, 64.0, RenderPulseConfigData.nearFullDetailDistance, 1.0,
                 val -> Component.translatable("gui.renderpulse.slider.near").append(Math.round(val) + "m"),
                 val -> RenderPulseConfigData.nearFullDetailDistance = val);
+        nearSlider.active = masterOn;
         registerTooltip(addRenderableWidget(nearSlider), "gui.renderpulse.tip.slider.near");
 
         SimpleSlider dropsSlider = new SimpleSlider(
@@ -184,6 +188,7 @@ public class RenderPulseScreen extends Screen {
                 1.0, 16.0, RenderPulseConfigData.maxDropsPerCell, 1.0,
                 val -> Component.translatable("gui.renderpulse.slider.drops").append(String.valueOf(Math.round(val))),
                 val -> RenderPulseConfigData.maxDropsPerCell = (int) Math.round(val));
+        dropsSlider.active = masterOn;
         registerTooltip(addRenderableWidget(dropsSlider), "gui.renderpulse.tip.slider.drops");
 
         // Bottom Actions
@@ -206,14 +211,16 @@ public class RenderPulseScreen extends Screen {
             int x, int y, int w, int h,
             String labelKey, String tipKey,
             boolean initialState,
+            boolean interactive,
             Consumer<Boolean> setter
     ) {
         final boolean[] state = { initialState };
-        Button btn = Button.builder(toggleLabel(labelKey, state[0]), b -> {
+        Button btn = Button.builder(toggleLabel(labelKey, state[0], interactive), b -> {
             state[0] = !state[0];
             setter.accept(state[0]);
-            b.setMessage(toggleLabel(labelKey, state[0]));
+            b.setMessage(toggleLabel(labelKey, state[0], true));
         }).bounds(x, y, w, h).build();
+        btn.active = interactive;
         registerTooltip(addRenderableWidget(btn), tipKey);
     }
 
@@ -232,17 +239,26 @@ public class RenderPulseScreen extends Screen {
         return active ? Component.literal("§a✔ ").append(base) : base;
     }
 
-    private static Component toggleLabel(String key, boolean enabled) {
+    private static Component toggleLabel(String key, boolean enabled, boolean interactive) {
+        if (!interactive) {
+            return Component.literal("§7").append(Component.translatable(key))
+                    .append(enabled ? " §8(ON)" : " §8(OFF)");
+        }
         return Component.translatable(key).append(enabled ? " §aON" : " §cOFF");
     }
 
-    private static Component upscaleLabel(RenderPulseConfigData.UpscaleMode mode) {
+    private static Component upscaleLabel(RenderPulseConfigData.UpscaleMode mode, boolean interactive) {
         String modeKey = switch (mode) {
             case OFF -> "gui.renderpulse.upscale.off";
             case QUALITY_85 -> "gui.renderpulse.upscale.quality";
             case BALANCED_75 -> "gui.renderpulse.upscale.balanced";
             case PERFORMANCE_67 -> "gui.renderpulse.upscale.performance";
         };
+        if (!interactive) {
+            String plainMode = Component.translatable(modeKey).getString().replaceAll("§.", "");
+            return Component.literal("§7").append(Component.translatable("gui.renderpulse.opt.upscale"))
+                    .append("§8(" + plainMode + ")");
+        }
         return Component.translatable("gui.renderpulse.opt.upscale").append(Component.translatable(modeKey));
     }
 
@@ -256,7 +272,9 @@ public class RenderPulseScreen extends Screen {
 
         for (Map.Entry<AbstractWidget, List<Component>> entry : widgetTooltips.entrySet()) {
             AbstractWidget widget = entry.getKey();
-            if (widget.visible && widget.isMouseOver(mouseX, mouseY)) {
+            if (widget.visible
+                    && mouseX >= widget.getX() && mouseX < widget.getX() + widget.getWidth()
+                    && mouseY >= widget.getY() && mouseY < widget.getY() + widget.getHeight()) {
                 gg.renderComponentTooltip(this.font, entry.getValue(), mouseX, mouseY);
                 break;
             }

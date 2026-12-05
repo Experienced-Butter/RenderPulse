@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.0.2] - 2026-12-05
+
+### Create, Aeronautics & Physics Subworld Compatibility (All 7 Targets)
+- **Fixed Create Mechanical Belt Items Disappearing (`create:belt`)**:
+  - Excluded Create, Create addons (automatic `SafeBlockEntityRenderer` / `SmartBlockEntityRenderer` class-hierarchy detection), Create: Aeronautics (`aeronautics` / `simulated`), and Valkyrien Skies 2 (`valkyrienskies` / `clockwork` / `eureka`) dynamic BlockEntityRenderers from static 2-frame GPU VBO caching in `BerMeshCacheManager`, preventing idle/empty belts and dynamic machines from freezing stale geometry.
+  - Added built-in `NEVER_CULL` protection for `create:belt`, `create:contraption`, and physics-vehicle namespaces in `BerCullingHelper` (overriding legacy 3.0.0/3.0.1 `detailBerPrefixes` configs too) so 20-block belts are never culled by controller distance or single-point Hi-Z occlusion.
+- **Fixed Create: Aeronautics / VS2 / Contraption Subworld Rendering Corruption (e.g. Docking Connector Glitches)**:
+  - Added fast main-world & Shipyard guards (`blockEntity.getLevel() != mc.level`, `|x/z| >= 10_000_000`, and live world-entity verification before VBO capture) at the top of `BlockEntityRenderDispatcherMixin`, `BerCullingHelper`, and `BerMeshCacheManager` so airships, physics subworlds, Create contraptions, and Ponder scenes bypass main-world culling and static VBO baking completely.
+  - Guarded `HiZOcclusionCuller` against Shipyard/out-of-range chunk coordinates (`|chunkX/Z| >= 600_000` or Chebyshev distance `> 64`) and automatically yielded Chunk Hi-Z when local-origin physics subworld mods (`aeronautics` / `create_aeronautics` / `simulated`) are present.
+
+### Performance & UX Polish
+- **Create Factory Particle & Shader Shadow Refinement**: Added a generous near-field burst cap (`4m .. fullDist`, default 16 particles/tick per `2×2×2` cell) in `ParticleEngineMixin` to curb 1% Low spikes near dense single-chunk Create boilers/blaze burners without touching close-up `<4m` effects, plus a dedicated 16m shader shadow-pass detail cap for Create internal BERs (keeping main pass 100% intact).
+- **GGTU Auto-Yield**: Automatically detects **GGTU** (`ggtu`) and yields RenderPulse's 3D FSR 1.0 upscaler to avoid dual-upscaler FBO/temporal-jitter conflicts.
+- **`F6` Vanilla Compare (`OFF`) GUI Clarity**: Greys out and disables optimization sub-toggles, 3D FSR button, and tuning sliders when Preset = `OFF` (while preserving saved states, keeping `F8` Profiler HUD active, and preserving hover tooltips on disabled controls).
+
 ## [3.0.1] - 2026-12-05
 
 ### Bug Fixes & Compatibility

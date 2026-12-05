@@ -116,17 +116,14 @@ public final class RenderPulseConfigData {
             "fluxnetworks:",
             "xycraft:",
             "draconicevolution:io_crystal",
-            "create:mechanical_crafter",
-            "create:belt",
-            "create:funnel",
-            "create:chute",
             "functionalstorage:",
             "storagedrawers:"
     );
 
     public static final List<String> DEFAULT_NEVER_CULL_IDS = List.of(
             "minecraft:beacon",
-            "create:contraption"
+            "create:contraption",
+            "create:belt"
     );
 
     public static final List<String> DEFAULT_PROXY_BOX_PREFIXES = List.of(

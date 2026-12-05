@@ -100,6 +100,8 @@ public final class WorldUpscaler {
         return lastSharpnessPercent;
     }
 
+    private static boolean loggedExternalUpscalerYield = false;
+
     public static void beginWorldPass() {
         activeWorldTarget = null;
         savedNativeTarget = null;
@@ -111,6 +113,19 @@ public final class WorldUpscaler {
 
         RenderPulseConfigData.UpscaleMode mode = RenderPulseConfigData.upscaleMode;
         if (mode == RenderPulseConfigData.UpscaleMode.OFF) {
+            deactivateIfNeeded();
+            return;
+        }
+
+        String extUpscaler = RenderPulsePlatform.getExternalUpscalerMod();
+        if (extUpscaler != null) {
+            if (!loggedExternalUpscalerYield) {
+                loggedExternalUpscalerYield = true;
+                RenderPulsePlatform.LOGGER.info(
+                        "Detected external upscaler/frame-gen mod '{}'; automatically yielding RenderPulse 3D FSR to avoid temporal jitter.",
+                        extUpscaler
+                );
+            }
             deactivateIfNeeded();
             return;
         }

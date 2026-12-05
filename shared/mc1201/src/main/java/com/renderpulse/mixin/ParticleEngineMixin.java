@@ -62,12 +62,13 @@ public abstract class ParticleEngineMixin {
         double distSq = dx * dx + dy * dy + dz * dz;
 
         double fullDist = RenderPulseConfigData.particleFullDistance;
-        if (distSq <= fullDist * fullDist) {
+        boolean nearZone = distSq <= fullDist * fullDist;
+        if (distSq <= 16.0) {
             return;
         }
 
         double maxDist = RenderPulseConfigData.particleMaxDistance;
-        if (distSq > maxDist * maxDist) {
+        if (!nearZone && distSq > maxDist * maxDist) {
             RenderPulseProfiler.recordParticleThinned();
             cir.setReturnValue(null);
             return;
@@ -80,7 +81,8 @@ public abstract class ParticleEngineMixin {
         long cellKey = (cx << 42) | (cy << 22) | cz;
 
         int count = renderpulse$cellCounts.get(cellKey);
-        int limit = RenderPulseConfigData.particleMaxPerCell;
+        int baseLimit = RenderPulseConfigData.particleMaxPerCell;
+        int limit = nearZone ? Math.max(12, baseLimit * 4) : baseLimit;
         if (count >= limit) {
             RenderPulseProfiler.recordParticleThinned();
             cir.setReturnValue(null);

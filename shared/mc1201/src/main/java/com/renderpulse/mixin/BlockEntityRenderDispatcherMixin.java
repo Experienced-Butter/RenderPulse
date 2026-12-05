@@ -50,6 +50,9 @@ public abstract class BlockEntityRenderDispatcherMixin {
             MultiBufferSource bufferSource,
             CallbackInfo ci
     ) {
+        if (BerCullingHelper.isNonMainWorldBlockEntity(blockEntity)) {
+            return;
+        }
         Camera cam = net.minecraft.client.Minecraft.getInstance().gameRenderer.getMainCamera();
         BerCullingHelper.Decision decision = BerCullingHelper.evaluate(blockEntity, renderer, cam);
         if (decision == BerCullingHelper.Decision.CULL) {

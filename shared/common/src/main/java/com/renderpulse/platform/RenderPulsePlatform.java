@@ -12,7 +12,7 @@ import java.util.function.Predicate;
 public final class RenderPulsePlatform {
 
     public static final String MOD_ID = "renderpulse";
-    public static final String VERSION = "3.0.1";
+    public static final String VERSION = "3.0.2";
     public static final Logger LOGGER = LogUtils.getLogger();
 
     private static String loaderName = "unknown";
@@ -22,6 +22,10 @@ public final class RenderPulsePlatform {
     private static Runnable saveConfigHook = () -> {};
     private static volatile boolean externalHudCacheChecked = false;
     private static String externalHudCacheMod = null;
+    private static volatile boolean externalUpscalerChecked = false;
+    private static String externalUpscalerMod = null;
+    private static volatile boolean physicsSubworldChecked = false;
+    private static String physicsSubworldMod = null;
 
     private RenderPulsePlatform() {}
 
@@ -39,6 +43,10 @@ public final class RenderPulsePlatform {
         if (saveHook != null) saveConfigHook = saveHook;
         externalHudCacheChecked = false;
         externalHudCacheMod = null;
+        externalUpscalerChecked = false;
+        externalUpscalerMod = null;
+        physicsSubworldChecked = false;
+        physicsSubworldMod = null;
     }
 
     public static String getLoaderName() {
@@ -77,6 +85,42 @@ public final class RenderPulsePlatform {
             externalHudCacheChecked = true;
         }
         return externalHudCacheMod;
+    }
+
+    /**
+     * Detects external temporal upscaling / frame-generation mods (e.g. GGTU) so RenderPulse
+     * yields its own 3D FSR 1.0 upscaler automatically instead of fighting over the main FBO.
+     */
+    public static String getExternalUpscalerMod() {
+        if (!externalUpscalerChecked) {
+            if (isModLoaded("ggtu")) {
+                externalUpscalerMod = "ggtu";
+            } else {
+                externalUpscalerMod = null;
+            }
+            externalUpscalerChecked = true;
+        }
+        return externalUpscalerMod;
+    }
+
+    /**
+     * Detects local-origin physics subworld mods (e.g. Create: Aeronautics / Simulated) whose
+     * sublevel chunks can share (0,0,0) coordinates with the main overworld.
+     */
+    public static String getPhysicsSubworldMod() {
+        if (!physicsSubworldChecked) {
+            if (isModLoaded("aeronautics")) {
+                physicsSubworldMod = "aeronautics";
+            } else if (isModLoaded("create_aeronautics")) {
+                physicsSubworldMod = "create_aeronautics";
+            } else if (isModLoaded("simulated")) {
+                physicsSubworldMod = "simulated";
+            } else {
+                physicsSubworldMod = null;
+            }
+            physicsSubworldChecked = true;
+        }
+        return physicsSubworldMod;
     }
 
     public static void saveConfig() {
