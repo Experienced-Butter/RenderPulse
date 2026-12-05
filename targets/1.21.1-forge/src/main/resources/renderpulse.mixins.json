@@ -10,6 +10,7 @@
     "EntityRenderDispatcherMixin",
     "ForgeHudOverlayMixin",
     "ForgeParticleRenderMixin",
+    "GameRendererSkyGuardMixin",
     "GameRendererUpscaleMixin",
     "GlStateManagerBlendMixin",
     "GuiCacheMixin",
@@ -24,6 +25,7 @@
     "SingleQuadParticleMixin",
     "SodiumChunkMixin",
     "SodiumHiZMixin",
+    "VertexBufferUpscaleMixin",
     "XaeroWaypointsPassthroughMixin"
   ],
   "injectors": {

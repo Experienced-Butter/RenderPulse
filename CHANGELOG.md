@@ -1,5 +1,29 @@
 # Changelog
 
+## [3.0.4] - 2026-12-05
+
+### 3D FSR 1.0 + Oculus / Iris Shaders & Offscreen Sky Mod Compatibility Fix (All 7 Targets)
+- **Fixed Duplicate `1/scale`-Shifted Sun & Sky Contamination (e.g., Oculus 1.6.9 + Complementary + Ars Nouveau `SkyTextureHandler`)**:
+  - Added `GameRendererSkyGuardMixin` (`priority = 500`, running ahead of Oculus/Iris's `MixinGameRenderer`) paired with FBO-verified offscreen target tracking in `WorldUpscaler` & `RenderTargetViewportMixin`.
+  - Prevents Oculus/Iris `isSky()` shader overrides from hijacking offscreen mod `renderSky()` calls (such as Ars Nouveau's Skyweave `skyRenderTarget` at `AFTER_SKY`), stopping `ExtendedShader` from redirecting offscreen sky/sun/cloud draws into Oculus's scaled `colortex0` with a leaked native viewport.
+- **Fixed Shifted / Missing Foliage Shadows Under 3D FSR + Shaders**:
+  - Fixed `RenderTargetViewportMixin` clobbering Oculus/Iris's shadow map viewport (e.g., `2048×2048`) down to the scaled world viewport whenever `IrisChunkProgramOverrides.unbindFramebuffer()` or `ExtendedShader.clear()` invoked `mainTarget.bindWrite(false)` mid-shadow-pass (which previously stretched/squashed `cutout` / `cutoutMipped` foliage, entity, and translucent shadows across the shadow map).
+  - Tightened `bindWrite(false)` viewport restoration to strictly skip shadow passes (`OculusCompat.isRenderingShadows()`) and only restore when leaving an offscreen target or rescuing a leaked native-resolution viewport (never overriding custom shader sub-viewports).
+- **Synchronized `ShaderInstance.SCREEN_SIZE` & Hardened Iris/Oculus State**:
+  - Added `VertexBufferUpscaleMixin` across MC `1.19.2`, `1.20.1`, and `1.21.1` to keep `SCREEN_SIZE` aligned with the scaled 3D `worldTarget` during main-world draws and guard against leaked native viewports after `ShaderInstance.apply()`.
+  - Hardened `WorldUpscaler` per-frame Iris depth-buffer version collision checks and added `net.coderbot.iris.rendertarget.Blaze3dRenderTargetExt` support on MC `1.20.1` / `1.21.1`.
+  - Updated `ShadowBerCacheBridge.drawShadowCached` to save & restore `GL_CULL_FACE` (preserving shader packs using `shadow.culling = reversed` such as Complementary r5) and updated `HiZOcclusionCuller.onAfterBlockEntities` to save & restore `GL_ACTIVE_TEXTURE` / `GL_TEXTURE_BINDING_2D` around periodic depth probes.
+
+### Universal BER Capture Rasterizer Shield & GeckoLib / AzureLib / CelesTech Ghost-Model Fix (All 7 Targets)
+- **Fixed Distant-Sky Ghost Model Flashes on CelesTech (0.1.12+) & Direct-GL / Custom-Shader BERs**:
+  - Wrapped `BerMeshCacheManager.captureBlockEntity()` across MC `1.19.2`, `1.20.1`, and `1.21.1` in an OpenGL hardware **`GL_RASTERIZER_DISCARD` capture shield** plus `GL_CURRENT_PROGRAM` / `GL_DRAW_FRAMEBUFFER_BINDING` / `GL_READ_FRAMEBUFFER_BINDING` save/restore (and `BufferUploader.reset()` when dirty).
+  - Any `BlockEntityRenderer` that bypasses `MultiBufferSource` and issues direct OpenGL / Tesselator / custom-shader draws during static VBO probing now produces **zero pixels on screen** and is immediately detected (`rejectReason = "direct_gl"`) and permanently bypassed on the first probe.
+- **Native GeckoLib, AzureLib & CelesTech Dynamic BER Bypass**:
+  - Added `software.bernie.geckolib.`, `mod.azure.azurelib.`, and `com.rushonly.` to `ModCompatRules.DYNAMIC_RENDERER_PKG_PREFIXES` (now scanning both superclasses **and** implemented interfaces recursively, e.g., `GeoRenderer`), plus `celestech:` / `celestech_` to `DYNAMIC_ECOSYSTEM_ID_PREFIXES`.
+  - Prevents skeletal-animated machines (such as CelesTech's Stellar Cannon) from ever being probed with section-local `CAPTURE_POSE` matrices or having bone world-space matrices mutated.
+- **Eliminated Perpetual Empty-Probe Retries**:
+  - Changed `BYPASS_EMPTY` records in `BerMeshCacheManager` to remain bypassed until the block's `BlockState` changes or a network/block update invalidates the position (instead of re-probing every 120 frames forever), and extended `ANIMATED_RETRY_INTERVAL` from `300` to `1200` frames to reduce idle probe churn by 4×.
+
 ## [3.0.3] - 2026-12-05
 
 ### Critical Oculus / Iris Shader Fixes (All 7 Targets, Especially 1.19.2 Complementary Shaders)

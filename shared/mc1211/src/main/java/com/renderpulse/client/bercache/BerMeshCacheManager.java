@@ -120,8 +120,7 @@ public final class BerMeshCacheManager {
     private static final int MAX_REBUILDS_PER_FRAME = 6;
     private static final int MAX_REBUILDS_HEAVY_FRAME = 2;
     private static final long MAX_REBUILD_BUDGET_NS = 2_000_000L;
-    private static final long ANIMATED_RETRY_INTERVAL = 300L;
-    private static final long EMPTY_RETRY_INTERVAL = 120L;
+    private static final long ANIMATED_RETRY_INTERVAL = 1200L;
     private static final long AUDIT_INTERVAL_FRAMES = 120L;
 
     private static final BerCaptureSource CAPTURE_SOURCE = new BerCaptureSource();
@@ -305,7 +304,7 @@ public final class BerMeshCacheManager {
                     return false;
                 }
                 case BYPASS_EMPTY -> {
-                    if (currentFrame < rec.nextRetryFrame) {
+                    if (rec.stateAtProbe == curState) {
                         return false;
                     }
                     PROBES.remove(posLong);
@@ -344,7 +343,6 @@ public final class BerMeshCacheManager {
         }
         if (result.slices().isEmpty()) {
             ProbeRecord b = new ProbeRecord(State.BYPASS_EMPTY, typeId, 0L, currentFrame, curState, curLight, 0L);
-            b.nextRetryFrame = currentFrame + EMPTY_RETRY_INTERVAL;
             PROBES.put(posLong, b);
             return false;
         }
@@ -406,7 +404,14 @@ public final class BerMeshCacheManager {
     ) {
         capturing = true;
         CAPTURE_POSE.pushPose();
+        boolean prevRasterDiscard = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL30.GL_RASTERIZER_DISCARD);
+        int prevProgram = GlStateManager._getInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM);
+        int prevDrawFbo = GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        int prevReadFbo = GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
         try {
+            if (!prevRasterDiscard) {
+                org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL30.GL_RASTERIZER_DISCARD);
+            }
             BlockPos pos = be.getBlockPos();
             CAPTURE_POSE.setIdentity();
             CAPTURE_POSE.translate(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
@@ -414,7 +419,13 @@ public final class BerMeshCacheManager {
             int packedLight = lvl != null ? LevelRenderer.getLightColor(lvl, pos) : 15728880;
             CAPTURE_SOURCE.beginCapture();
             renderer.render(be, partialTick, CAPTURE_POSE, CAPTURE_SOURCE, packedLight, OverlayTexture.NO_OVERLAY);
-            return CAPTURE_SOURCE.endCapture();
+            boolean touchedGl = GlStateManager._getInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM) != prevProgram
+                    || GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING) != prevDrawFbo;
+            BerCaptureSource.CaptureResult captured = CAPTURE_SOURCE.endCapture();
+            if (touchedGl) {
+                return new BerCaptureSource.CaptureResult(List.of(), 0L, true, "direct_gl");
+            }
+            return captured;
         } catch (Throwable t) {
             if (captureWarnLogsLeft > 0) {
                 captureWarnLogsLeft--;
@@ -423,6 +434,28 @@ public final class BerMeshCacheManager {
             }
             return new BerCaptureSource.CaptureResult(List.of(), 0L, true, "ex:" + t.getClass().getSimpleName());
         } finally {
+            if (!prevRasterDiscard) {
+                org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL30.GL_RASTERIZER_DISCARD);
+            }
+            boolean glDirty = false;
+            int curDrawFbo = GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            int curReadFbo = GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
+            if (curDrawFbo != prevDrawFbo || curReadFbo != prevReadFbo) {
+                glDirty = true;
+                if (prevDrawFbo == prevReadFbo) {
+                    GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, prevDrawFbo);
+                } else {
+                    GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
+                    GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
+                }
+            }
+            if (GlStateManager._getInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM) != prevProgram) {
+                glDirty = true;
+                GlStateManager._glUseProgram(prevProgram);
+            }
+            if (glDirty) {
+                BufferUploader.reset();
+            }
             CAPTURE_POSE.popPose();
             capturing = false;
         }

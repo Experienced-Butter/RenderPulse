@@ -49,6 +49,8 @@ public final class WorldUpscaler {
     private static RenderTarget activeWorldTarget = null;
     private static RenderTarget savedNativeTarget = null;
     private static boolean lastActiveThisFrame = false;
+    private static boolean offscreenTargetBound = false;
+    private static int offscreenFboId = -1;
 
     private static int lastRenderW = 0;
     private static int lastRenderH = 0;
@@ -69,6 +71,32 @@ public final class WorldUpscaler {
 
     public static RenderTarget getActiveWorldTarget() {
         return activeWorldTarget;
+    }
+
+    public static boolean isOffscreenFlagRaw() {
+        return offscreenTargetBound;
+    }
+
+    public static void setOffscreenTargetBound(boolean bound, int fboId) {
+        offscreenTargetBound = bound;
+        offscreenFboId = bound ? fboId : -1;
+    }
+
+    public static boolean isOffscreenTargetBound() {
+        if (activeWorldTarget == null || !offscreenTargetBound) {
+            return false;
+        }
+        int drawFbo = GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        if (drawFbo != offscreenFboId) {
+            offscreenTargetBound = false;
+            offscreenFboId = -1;
+            return false;
+        }
+        return true;
+    }
+
+    public static boolean isMainWorldDrawActive() {
+        return activeWorldTarget != null && !isOffscreenTargetBound() && !OculusCompat.isRenderingShadows();
     }
 
     public static boolean isActive() {
@@ -104,6 +132,8 @@ public final class WorldUpscaler {
     public static void beginWorldPass() {
         activeWorldTarget = null;
         savedNativeTarget = null;
+        offscreenTargetBound = false;
+        offscreenFboId = -1;
 
         if (initFailed || !RenderPulseConfigData.masterEnabled) {
             deactivateIfNeeded();
@@ -184,16 +214,17 @@ public final class WorldUpscaler {
             targetChanged = true;
         }
 
-        if (targetChanged) {
-            int mainVer = getIrisDepthVersion(mainTarget);
-            int worldVer = getIrisDepthVersion(worldTarget);
+        int mainVer = getIrisDepthVersion(mainTarget);
+        int worldVer = getIrisDepthVersion(worldTarget);
+        if (targetChanged || (worldVer >= 0 && worldVer == mainVer)) {
             int guard = 0;
-            while (worldVer >= 0 && (worldVer == mainVer || worldVer == lastWorldDepthVersion) && guard++ < 4) {
+            while (worldVer >= 0 && (worldVer == mainVer || (targetChanged && worldVer == lastWorldDepthVersion)) && guard++ < 4) {
                 worldTarget.resize(scaledW, scaledH, Minecraft.ON_OSX);
                 if (mainStencil && !isStencilEnabledSafe(worldTarget)) {
                     enableStencilSafe(worldTarget);
                 }
                 worldVer = getIrisDepthVersion(worldTarget);
+                targetChanged = true;
             }
             lastWorldDepthVersion = worldVer;
         }
@@ -246,6 +277,8 @@ public final class WorldUpscaler {
         RenderTarget dst = savedNativeTarget;
         activeWorldTarget = null;
         savedNativeTarget = null;
+        offscreenTargetBound = false;
+        offscreenFboId = -1;
 
         if (src == null || dst == null) {
             return;
@@ -322,6 +355,8 @@ public final class WorldUpscaler {
     }
 
     public static void ensureEnded() {
+        offscreenTargetBound = false;
+        offscreenFboId = -1;
         if (activeWorldTarget == null && savedNativeTarget == null) {
             return;
         }
@@ -338,6 +373,8 @@ public final class WorldUpscaler {
     }
 
     private static void deactivateIfNeeded() {
+        offscreenTargetBound = false;
+        offscreenFboId = -1;
         lastActiveThisFrame = false;
         lastScalePercent = 100;
         lastRenderW = 0;
@@ -351,6 +388,8 @@ public final class WorldUpscaler {
     private static void destroyTargets() {
         activeWorldTarget = null;
         savedNativeTarget = null;
+        offscreenTargetBound = false;
+        offscreenFboId = -1;
         lastWorldDepthVersion = Integer.MIN_VALUE;
         if (worldTarget != null) {
             worldTarget.destroyBuffers();
@@ -368,12 +407,18 @@ public final class WorldUpscaler {
         }
         if (!irisChecked) {
             irisChecked = true;
-            try {
-                Class<?> extClass = Class.forName("net.irisshaders.iris.targets.Blaze3dRenderTargetExt");
-                Method m = extClass.getMethod("iris$getDepthBufferVersion");
-                irisDepthVersionGetter = MethodHandles.publicLookup().unreflect(m);
-            } catch (Throwable ignored) {
-                irisDepthVersionGetter = null;
+            for (String clsName : new String[]{
+                    "net.irisshaders.iris.targets.Blaze3dRenderTargetExt",
+                    "net.coderbot.iris.rendertarget.Blaze3dRenderTargetExt"
+            }) {
+                try {
+                    Class<?> extClass = Class.forName(clsName);
+                    Method m = extClass.getMethod("iris$getDepthBufferVersion");
+                    irisDepthVersionGetter = MethodHandles.publicLookup().unreflect(m);
+                    break;
+                } catch (Throwable ignored) {
+                    irisDepthVersionGetter = null;
+                }
             }
         }
         if (irisDepthVersionGetter == null) {

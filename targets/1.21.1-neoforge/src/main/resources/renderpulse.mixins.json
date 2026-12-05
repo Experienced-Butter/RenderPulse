@@ -8,6 +8,7 @@
     "BlockEntityRenderDispatcherMixin",
     "ClientPacketListenerMixin",
     "EntityRenderDispatcherMixin",
+    "GameRendererSkyGuardMixin",
     "GameRendererUpscaleMixin",
     "GlStateManagerBlendMixin",
     "GuiCacheMixin",
@@ -23,6 +24,7 @@
     "SingleQuadParticleMixin",
     "SodiumChunkMixin",
     "SodiumHiZMixin",
+    "VertexBufferUpscaleMixin",
     "XaeroWaypointsPassthroughMixin"
   ],
   "injectors": {

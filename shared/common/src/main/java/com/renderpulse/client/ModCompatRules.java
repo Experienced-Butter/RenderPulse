@@ -83,7 +83,9 @@ public final class ModCompatRules {
             "trackwork:",
             "tournament:",
             "drivebywire:",
-            "starlance:"
+            "starlance:",
+            "celestech:",
+            "celestech_"
     };
 
     private static final String[] DYNAMIC_RENDERER_PKG_PREFIXES = {
@@ -98,7 +100,10 @@ public final class ModCompatRules {
             "com.eriksonn.createaeronautics.",
             "com.simibubi.simulated.",
             "org.valkyrienskies.",
-            "dev.ryanhcode."
+            "dev.ryanhcode.",
+            "software.bernie.geckolib.",
+            "mod.azure.azurelib.",
+            "com.rushonly."
     };
 
     private ModCompatRules() {}
@@ -139,10 +144,11 @@ public final class ModCompatRules {
     }
 
     /**
-     * Identifies dynamic mechanical & physics-subworld BlockEntityRenderers (Create, Aeronautics, VS2
-     * and all addons extending Create's SafeBlockEntityRenderer/SmartBlockEntityRenderer) that rely on
-     * SuperByteBuffer, UV scrolling, internal inventory ticks, or subworld transforms and must never
-     * be frozen inside a static world-space VBO cache.
+     * Identifies dynamic mechanical, skeletal-animated, and physics-subworld BlockEntityRenderers
+     * (Create, Aeronautics, VS2, GeckoLib, AzureLib, CelesTech, and addons extending their base
+     * renderers/interfaces) that rely on SuperByteBuffer, bone matrix mutations, UV scrolling,
+     * direct GL/custom shaders, or subworld transforms and must never be probed or frozen inside
+     * a static world-space VBO cache.
      */
     public static boolean isDynamicEcosystemBer(String typeId, Class<?> rendererClass) {
         if (typeId != null && !typeId.isEmpty()) {
@@ -154,13 +160,36 @@ public final class ModCompatRules {
         }
         Class<?> cls = rendererClass;
         while (cls != null && cls != Object.class) {
-            String name = cls.getName();
-            for (String pkg : DYNAMIC_RENDERER_PKG_PREFIXES) {
-                if (name.startsWith(pkg)) {
+            if (matchesDynamicRendererPkg(cls.getName())) {
+                return true;
+            }
+            for (Class<?> iface : cls.getInterfaces()) {
+                if (matchesDynamicInterface(iface)) {
                     return true;
                 }
             }
             cls = cls.getSuperclass();
+        }
+        return false;
+    }
+
+    private static boolean matchesDynamicRendererPkg(String className) {
+        for (String pkg : DYNAMIC_RENDERER_PKG_PREFIXES) {
+            if (className.startsWith(pkg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesDynamicInterface(Class<?> iface) {
+        if (matchesDynamicRendererPkg(iface.getName())) {
+            return true;
+        }
+        for (Class<?> parent : iface.getInterfaces()) {
+            if (matchesDynamicInterface(parent)) {
+                return true;
+            }
         }
         return false;
     }

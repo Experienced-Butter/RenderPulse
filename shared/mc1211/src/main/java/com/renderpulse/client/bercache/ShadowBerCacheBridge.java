@@ -108,14 +108,19 @@ public final class ShadowBerCacheBridge {
         Matrix4f mv = new Matrix4f();
         int drawCalls = 0;
         int prevDrawFbo = com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        boolean prevCull = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_CULL_FACE);
         try {
             BufferUploader.reset();
             for (Map.Entry<RenderType, List<CachedBerSection>> e : buckets.entrySet()) {
                 RenderType rt = e.getKey();
                 List<CachedBerSection> list = e.getValue();
                 rt.setupRenderState();
-                // Preserve Oculus Shadow Pass disabled backface culling across RenderType state setup/clear
-                RenderSystem.disableCull();
+                // Preserve Oculus/Iris Shadow Pass culling state (e.g. reversed/disabled culling)
+                if (prevCull) {
+                    RenderSystem.enableCull();
+                } else {
+                    RenderSystem.disableCull();
+                }
                 try {
                     ShaderInstance shader = RenderSystem.getShader();
                     if (shader != null) {
@@ -138,7 +143,11 @@ public final class ShadowBerCacheBridge {
                     }
                 } finally {
                     rt.clearRenderState();
-                    RenderSystem.disableCull();
+                    if (prevCull) {
+                        RenderSystem.enableCull();
+                    } else {
+                        RenderSystem.disableCull();
+                    }
                 }
             }
             if (transparentPass) {

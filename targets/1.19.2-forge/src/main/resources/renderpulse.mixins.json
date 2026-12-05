@@ -15,6 +15,7 @@
     "ForgeGuiCacheMixin",
     "ForgeGuiCacheTailMixin",
     "ForgeParticleRenderMixin",
+    "GameRendererSkyGuardMixin",
     "GameRendererUpscaleMixin",
     "GlStateManagerBlendMixin",
     "LevelRendererChunkMixin",
@@ -26,6 +27,7 @@
     "ParticleEngineMixin",
     "RenderTargetViewportMixin",
     "SingleQuadParticleMixin",
+    "VertexBufferUpscaleMixin",
     "XaeroWaypointsPassthroughMixin"
   ],
   "injectors": {

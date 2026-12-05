@@ -43,6 +43,12 @@ public final class OculusCompat {
                 if (inst != null) {
                     Method m = api.getMethod("isShaderPackInUse");
                     isShaderPackHandle = lookup.unreflect(m).bindTo(inst).asType(MethodType.methodType(boolean.class));
+                    if (areShadowsHandle == null) {
+                        try {
+                            Method sm = api.getMethod("isRenderingShadowPass");
+                            areShadowsHandle = lookup.unreflect(sm).bindTo(inst).asType(MethodType.methodType(boolean.class));
+                        } catch (Throwable ignored) {}
+                    }
                     break;
                 }
             } catch (Throwable ignored) {}

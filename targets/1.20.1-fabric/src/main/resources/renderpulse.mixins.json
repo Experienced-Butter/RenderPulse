@@ -12,6 +12,7 @@
     "EmbeddiumHiZMixin",
     "EntityRenderDispatcherMixin",
     "FabricLevelStageMixin",
+    "GameRendererSkyGuardMixin",
     "GameRendererUpscaleMixin",
     "GlStateManagerBlendMixin",
     "GuiCacheMixin",
@@ -24,6 +25,7 @@
     "ParticleEngineMixin",
     "RenderTargetViewportMixin",
     "SingleQuadParticleMixin",
+    "VertexBufferUpscaleMixin",
     "XaeroWaypointsPassthroughMixin"
   ],
   "injectors": {

@@ -473,30 +473,35 @@ public final class HiZOcclusionCuller {
             int depthH = 0;
             int cmpMode = GL11.GL_NONE;
             int curFbo = GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-            if (curFbo != 0) {
-                depthTexId = queryBoundDepthTexture(curFbo);
-                if (depthTexId > 0) {
-                    GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-                    GlStateManager._bindTexture(depthTexId);
-                    depthW = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
-                    depthH = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
-                    cmpMode = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE);
-                    GlStateManager._bindTexture(0);
+            int probeActiveTex = GlStateManager._getInteger(GL13.GL_ACTIVE_TEXTURE);
+            GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+            int probeTex0 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
+            try {
+                if (curFbo != 0) {
+                    depthTexId = queryBoundDepthTexture(curFbo);
+                    if (depthTexId > 0) {
+                        GlStateManager._bindTexture(depthTexId);
+                        depthW = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
+                        depthH = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
+                        cmpMode = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE);
+                    }
                 }
-            }
 
-            if (depthTexId <= 0 || depthW <= 0 || depthH <= 0) {
-                RenderTarget main = mc.getMainRenderTarget();
-                if (main == null || main.width <= 0 || main.height <= 0 || main.getDepthTextureId() == 0) {
-                    return;
+                if (depthTexId <= 0 || depthW <= 0 || depthH <= 0) {
+                    RenderTarget main = mc.getMainRenderTarget();
+                    if (main == null || main.width <= 0 || main.height <= 0 || main.getDepthTextureId() == 0) {
+                        return;
+                    }
+                    depthTexId = main.getDepthTextureId();
+                    depthW = main.width;
+                    depthH = main.height;
+                    GlStateManager._bindTexture(depthTexId);
+                    cmpMode = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE);
                 }
-                depthTexId = main.getDepthTextureId();
-                depthW = main.width;
-                depthH = main.height;
+            } finally {
                 GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-                GlStateManager._bindTexture(depthTexId);
-                cmpMode = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE);
-                GlStateManager._bindTexture(0);
+                GlStateManager._bindTexture(probeTex0);
+                GlStateManager._activeTexture(probeActiveTex);
             }
 
             cachedDepthTexId = depthTexId;
