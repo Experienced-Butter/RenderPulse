@@ -101,6 +101,7 @@ public final class HiZOcclusionCuller {
     private static boolean allowOcclusionThisFrame = false;
     private static boolean allowNearChunkOcclusionThisFrame = false;
     private static boolean allowChunkOcclusionThisFrame = false;
+    private static boolean framePathTracingShader = false;
     private static float frameChunkInflate = CHUNK_AABB_INFLATE;
 
     private static double frameCamX, frameCamY, frameCamZ;
@@ -246,6 +247,9 @@ public final class HiZOcclusionCuller {
         }
 
         // Camera motion safety guards against pop-in on teleports, sharp snaps, or unharvested initial frames
+        boolean shaderNow = OculusCompat.isShaderPackInUse();
+        boolean ptShader = shaderNow && OculusCompat.isPathTracingOrVoxelGiShader();
+        framePathTracingShader = ptShader;
         if (hasHarvestedResults) {
             double dx = frameCamX - lastHarvestedCamX;
             double dy = frameCamY - lastHarvestedCamY;
@@ -254,17 +258,22 @@ public final class HiZOcclusionCuller {
             float dot = frameLookX * lastHarvestedLookX
                     + frameLookY * lastHarvestedLookY
                     + frameLookZ * lastHarvestedLookZ;
-            allowOcclusionThisFrame = (movedSq <= 2.25) && (dot >= 0.94f);
-            allowNearChunkOcclusionThisFrame = (movedSq <= 0.25) && (dot >= 0.988f);
-            allowChunkOcclusionThisFrame = (movedSq <= 1.44) && (dot >= 0.965f);
+            float chunkDotLimit = ptShader ? 0.9965f : (shaderNow ? 0.985f : 0.965f);
+            float nearChunkDotLimit = ptShader ? 0.9985f : (shaderNow ? 0.993f : 0.988f);
+            double chunkMoveLimit = ptShader ? 0.64 : (shaderNow ? 1.0 : 1.44);
+            allowOcclusionThisFrame = (movedSq <= 2.25) && (dot >= (ptShader ? 0.985f : 0.94f));
+            allowNearChunkOcclusionThisFrame = (movedSq <= 0.25) && (dot >= nearChunkDotLimit);
+            allowChunkOcclusionThisFrame = (movedSq <= chunkMoveLimit) && (dot >= chunkDotLimit);
             float moveDist = (float) Math.sqrt(Math.min(movedSq, 4.0));
             float rotMargin = (dot < 0.998f) ? Math.min(1.0f, (1.0f - Math.max(0.0f, dot)) * 20.0f) : 0.0f;
-            frameChunkInflate = Math.min(1.25f, CHUNK_AABB_INFLATE + moveDist * 0.8f + rotMargin * 0.5f);
+            float baseInflate = ptShader ? 0.85f : (shaderNow ? 0.65f : CHUNK_AABB_INFLATE);
+            float maxInflate = ptShader ? 1.75f : 1.25f;
+            frameChunkInflate = Math.min(maxInflate, baseInflate + moveDist * 0.8f + rotMargin * 0.5f);
         } else {
             allowOcclusionThisFrame = false;
             allowNearChunkOcclusionThisFrame = false;
             allowChunkOcclusionThisFrame = false;
-            frameChunkInflate = CHUNK_AABB_INFLATE;
+            frameChunkInflate = ptShader ? 0.85f : CHUNK_AABB_INFLATE;
         }
 
         // Guard writeSlot fence before writing new AABBs
@@ -365,7 +374,7 @@ public final class HiZOcclusionCuller {
             return false;
         }
         boolean allowed = (cheb >= 3) ? allowChunkOcclusionThisFrame : allowNearChunkOcclusionThisFrame;
-        int reqStreak = (cheb >= 4) ? 1 : 2;
+        int reqStreak = (framePathTracingShader || cheb < 4) ? 2 : 1;
         long secKey = SectionPos.asLong(chunkX, chunkY, chunkZ);
         if (SUBMITTED_CHUNKS.add(secKey)) {
             frameChunkTested++;
@@ -455,6 +464,29 @@ public final class HiZOcclusionCuller {
         GlStateManager._activeTexture(GL13.GL_TEXTURE0);
         int prevTex0 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
         int prevCmpMode = GL11.GL_NONE;
+        boolean saveImages = OculusCompat.isShaderPackInUse();
+        int prevImg0Name = 0, prevImg0Level = 0, prevImg0Layer = 0, prevImg0Access = GL15.GL_READ_ONLY, prevImg0Fmt = GL30.GL_R32F;
+        boolean prevImg0Layered = false;
+        int prevImg1Name = 0, prevImg1Level = 0, prevImg1Layer = 0, prevImg1Access = GL15.GL_READ_ONLY, prevImg1Fmt = GL30.GL_R32F;
+        boolean prevImg1Layered = false;
+        if (saveImages) {
+            prevImg0Name = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_NAME, 0);
+            if (prevImg0Name != 0) {
+                prevImg0Level = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LEVEL, 0);
+                prevImg0Layered = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LAYERED, 0) != 0;
+                prevImg0Layer = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LAYER, 0);
+                prevImg0Access = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_ACCESS, 0);
+                prevImg0Fmt = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_FORMAT, 0);
+            }
+            prevImg1Name = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_NAME, 1);
+            if (prevImg1Name != 0) {
+                prevImg1Level = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LEVEL, 1);
+                prevImg1Layered = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LAYERED, 1) != 0;
+                prevImg1Layer = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_LAYER, 1);
+                prevImg1Access = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_ACCESS, 1);
+                prevImg1Fmt = GL30.glGetIntegeri(GL42.GL_IMAGE_BINDING_FORMAT, 1);
+            }
+        }
         try {
             BufferUploader.reset();
             GlStateManager._glUseProgram(mip0Prog);
@@ -497,8 +529,16 @@ public final class HiZOcclusionCuller {
                 GlStateManager._bindTexture(depthTexId);
                 GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, prevCmpMode);
             }
-            GL42.glBindImageTexture(0, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
-            GL42.glBindImageTexture(1, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+            if (prevImg0Name != 0 && GL11.glIsTexture(prevImg0Name)) {
+                GL42.glBindImageTexture(0, prevImg0Name, prevImg0Level, prevImg0Layered, prevImg0Layer, prevImg0Access, prevImg0Fmt);
+            } else {
+                GL42.glBindImageTexture(0, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+            }
+            if (prevImg1Name != 0 && GL11.glIsTexture(prevImg1Name)) {
+                GL42.glBindImageTexture(1, prevImg1Name, prevImg1Level, prevImg1Layered, prevImg1Layer, prevImg1Access, prevImg1Fmt);
+            } else {
+                GL42.glBindImageTexture(1, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+            }
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
             GlStateManager._bindTexture(prevTex0);
             GlStateManager._activeTexture(prevActiveTex);

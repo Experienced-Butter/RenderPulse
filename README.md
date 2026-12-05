@@ -1,4 +1,4 @@
-# RenderPulse v3.0.0
+# RenderPulse v3.0.6
 
 100% client-side visual rendering performance optimizer for late-game Minecraft tech & shader modpacks (**ATM9 / ATM10 / CTI / Create / Mekanism / AE2**).  
 **Zero server TPS, MSPT, machine tick speed, pipe transfer rate, or item pickup side effects.**
@@ -11,19 +11,19 @@
 
 | MC Version | Loader | Artifact | Verification Status |
 | :--- | :--- | :--- | :--- |
-| `1.19.2` | Forge | `renderpulse-forge-1.19.2-3.0.0.jar` | Compile & JAR verified (Oculus 1.6.x + Embeddium 0.3.x hooks) |
-| `1.20.1` | Forge | `renderpulse-forge-1.20.1-3.0.0.jar` | Live-verified in ATM9 (`bench_20261203_211852.json`) + Rebuilt v3.0.0 |
-| `1.20.1` | NeoForge | `renderpulse-neoforge-1.20.1-3.0.0.jar` | Compile & JAR verified (1.20.1 Forge-compatible bridge) |
-| `1.20.1` | Fabric | `renderpulse-fabric-1.20.1-3.0.0.jar` | Compile & JAR verified (Fabric API + Mojmap) |
-| `1.21.1` | NeoForge | `renderpulse-neoforge-1.21.1-3.0.0.jar` | Live-verified in ATM10 (`bench_20261203_220256.json`) + Rebuilt v3.0.0 |
-| `1.21.1` | Fabric | `renderpulse-fabric-1.21.1-3.0.0.jar` | Compile & JAR verified (Fabric API + Mojmap) |
-| `1.21.1` | Forge | `renderpulse-forge-1.21.1-3.0.0.jar` | Compile & JAR verified |
+| `1.19.2` | Forge | `renderpulse-forge-1.19.2-3.0.6.jar` | Live-tested in CTI (Oculus 1.6.9 + Embeddium 0.3.x + Create) + CI verified |
+| `1.20.1` | Forge | `renderpulse-forge-1.20.1-3.0.6.jar` | Live-verified in ATM9 (`bench_20261204_172525`) + CI & bytecode audited |
+| `1.20.1` | NeoForge | `renderpulse-neoforge-1.20.1-3.0.6.jar` | Compile, bytecode/refmap & CI verified (1.20.1 Forge-compatible bridge) |
+| `1.20.1` | Fabric | `renderpulse-fabric-1.20.1-3.0.6.jar` | Compile, Intermediary refmap & CI verified (Fabric API) |
+| `1.21.1` | NeoForge | `renderpulse-neoforge-1.21.1-3.0.6.jar` | Live-verified in ATM10 (`bench_20261203_220256`) + CI & bytecode audited |
+| `1.21.1` | Fabric | `renderpulse-fabric-1.21.1-3.0.6.jar` | Compile, Intermediary refmap & CI verified (Fabric API) |
+| `1.21.1` | Forge | `renderpulse-forge-1.21.1-3.0.6.jar` | Compile, bytecode & CI verified |
 
 ### Release Bundles / 按加载器分包下载
-- [`RenderPulse-v3.0.0-Forge.zip`](releases/v3.0.0/RenderPulse-v3.0.0-Forge.zip) — `1.19.2` + `1.20.1` + `1.21.1`
-- [`RenderPulse-v3.0.0-NeoForge.zip`](releases/v3.0.0/RenderPulse-v3.0.0-NeoForge.zip) — `1.20.1` + `1.21.1`
-- [`RenderPulse-v3.0.0-Fabric.zip`](releases/v3.0.0/RenderPulse-v3.0.0-Fabric.zip) — `1.20.1` + `1.21.1`
-- [`SHA256SUMS.txt`](releases/v3.0.0/SHA256SUMS.txt) — SHA-256 checksums for all 7 compiled JARs
+- [`RenderPulse-v3.0.6-Forge.zip`](releases/v3.0.6/RenderPulse-v3.0.6-Forge.zip) — `1.19.2` + `1.20.1` + `1.21.1`
+- [`RenderPulse-v3.0.6-NeoForge.zip`](releases/v3.0.6/RenderPulse-v3.0.6-NeoForge.zip) — `1.20.1` + `1.21.1`
+- [`RenderPulse-v3.0.6-Fabric.zip`](releases/v3.0.6/RenderPulse-v3.0.6-Fabric.zip) — `1.20.1` + `1.21.1`
+- [`SHA256SUMS.txt`](releases/v3.0.6/SHA256SUMS.txt) — SHA-256 checksums for all 7 compiled JARs
 
 ---
 
@@ -64,6 +64,26 @@ All benchmarks below were recorded with RenderPulse's stationary A/B runner (`/r
 - `/renderpulse diag` — Run full pipeline diagnostic & bottleneck verdict and save JSON report.
 - `/renderpulse cache clear` — Invalidate all BER GPU VBO caches for immediate rebuild.
 - `/renderpulse hud` | `/renderpulse status` — Toggle HUD or print single-line live stats.
+
+---
+
+## When RenderPulse Helps Most & Compatibility Matrix / 适用场景与兼容矩阵
+
+### 1. CPU vs GPU Bottleneck / 为什么科技包涨帧明显、纯光追冒险包可能变化不大？
+- **Best fit (CPU render-thread bottlenecks / 最显著收益场景)**: Late-game tech bases (ATM9/10, CTI, Mekanism, AE2, Create, storage rooms, mob farms, dense particles/HUDs) where Java single-thread BER traversal, shadow-pass re-submission, and unoccluded underground chunks saturate the CPU.
+- **GPU-bound adventure packs with heavy Path-Tracing / Parallax shaders (纯显卡瓶颈场景)**: When a lightweight scene runs ultra-heavy shaders (e.g., **IterationRP / ITRP, Sundial, SEUS PTGI, Eclipse** with parallax) and GPU utilization is pinned at 99%, CPU-side optimizations alone cannot dramatically raise FPS — use `/renderpulse diag` to inspect your actual bottleneck, or try `F6 → 3D FSR 1.0 (85% / 75%)` to relieve GPU fillrate.
+
+### 2. Optimization Mods & Shaders Compatibility / 常见优化模组与光影兼容说明
+
+| Mod / Shader | Behavior in RenderPulse `v3.0.6+` | Recommendation / Note |
+| :--- | :--- | :--- |
+| **Sodium / Embeddium / Iris / Oculus** | Native complementary integration | Recommended core pair; BER shadow VBO reuse & Hi-Z hook directly into them. |
+| **Gnetum / Exordium** | **Auto-yields** RenderPulse HUD Cache (Mixin + runtime) | Keep both safely. *Note:* Gnetum 2.1.x on Forge 1.19.2 fails to match mod IDs for JARs with non-ASCII prefixes (e.g., `[Xaero的小地图]`), which can cause Xaero waypoint ghosting or YSM HUD flicker even with RenderPulse `OFF` — remove Chinese filename prefixes on those JARs or disable Gnetum if affected. |
+| **GGTU** (Frame-Gen / Upscaler) | **Auto-yields** RenderPulse 3D FSR 1.0 | Avoids dual-upscaler FBO/temporal-jitter conflicts automatically. |
+| **Flerovium** | **Auto-yields** RenderPulse GPU Particle batcher | Keeps BER VBO Cache, Shadow Reuse, Hi-Z, Entity Dedup, and 3D FSR active without particle Mixin clashes. |
+| **EntityCulling / ImmediatelyFast / ModernUI** | Coexists; individual toggles available in `F6` | EntityCulling overlaps with Hi-Z (diminishing returns when stacked); if any 2D UI tint/overexposure appears with custom UI mods, toggle `HUD Cache` in `F6`. |
+| **Path-Tracing / Voxel-GI Shaders** (`IterationRP / ITRP`, `Eclipse`, `Sundial`, `Rethinking Voxels`, `SEUS PTGI`) | **Auto-hardened** (Image Unit 0/1 save/restore + strict camera-rotation Chunk Hi-Z guard) | Eliminates compute image clobbering and dark-room edge sky-leak flashes on camera turns. If any edge flash persists under an experimental pack, disable `enableChunkHiZOcclusion` in config or toggle `GPU Hi-Z` in `F6`. |
+| **Create / Create: Aeronautics / Sable / VS2 / GeckoLib** | Native dynamic bypass + `SableCompat` SubLevel bridge + `GL_RASTERIZER_DISCARD` capture shield | Belts, contraptions, airships, and skeletal machines bypass static baking cleanly while overworld Chunk Hi-Z stays active. |
 
 ---
 

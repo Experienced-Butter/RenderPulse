@@ -12,7 +12,7 @@ import java.util.function.Predicate;
 public final class RenderPulsePlatform {
 
     public static final String MOD_ID = "renderpulse";
-    public static final String VERSION = "3.0.5";
+    public static final String VERSION = "3.0.6";
     public static final Logger LOGGER = LogUtils.getLogger();
 
     private static String loaderName = "unknown";
@@ -24,6 +24,8 @@ public final class RenderPulsePlatform {
     private static String externalHudCacheMod = null;
     private static volatile boolean externalUpscalerChecked = false;
     private static String externalUpscalerMod = null;
+    private static volatile boolean externalParticleRendererChecked = false;
+    private static String externalParticleRendererMod = null;
     private static volatile boolean physicsSubworldChecked = false;
     private static String physicsSubworldMod = null;
 
@@ -45,6 +47,8 @@ public final class RenderPulsePlatform {
         externalHudCacheMod = null;
         externalUpscalerChecked = false;
         externalUpscalerMod = null;
+        externalParticleRendererChecked = false;
+        externalParticleRendererMod = null;
         physicsSubworldChecked = false;
         physicsSubworldMod = null;
     }
@@ -101,6 +105,23 @@ public final class RenderPulsePlatform {
             externalUpscalerChecked = true;
         }
         return externalUpscalerMod;
+    }
+
+    /**
+     * Detects external particle rendering optimizers (e.g. Flerovium) that rewrite
+     * SingleQuadParticle / ParticleEngine rendering so RenderPulse yields its GPU particle
+     * batcher cleanly while keeping BER VBO Cache, Shadow Reuse, Hi-Z, and FSR active.
+     */
+    public static String getExternalParticleRendererMod() {
+        if (!externalParticleRendererChecked) {
+            if (isModLoaded("flerovium")) {
+                externalParticleRendererMod = "flerovium";
+            } else {
+                externalParticleRendererMod = null;
+            }
+            externalParticleRendererChecked = true;
+        }
+        return externalParticleRendererMod;
     }
 
     /**

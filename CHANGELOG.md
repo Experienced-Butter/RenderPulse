@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.0.6] - 2026-12-05
+
+### Compute / Path-Tracing Shader & Optimization Mod Compatibility Hardening (All 7 Targets)
+- **Preserved OpenGL Image Units `0` & `1` in `HiZOcclusionCuller.buildHiZPyramid()`**:
+  - When Iris/Oculus shaders are active, queries and restores `GL_IMAGE_BINDING_NAME / LEVEL / LAYERED / LAYER / ACCESS / FORMAT` on image units `0` and `1` (zero overhead when shaders are off) instead of unconditionally unbinding to `0`, preventing state clobbering on compute-heavy shader packs (e.g., **Eclipse**, **IterationRP / ITRP**, **Bliss**).
+- **Tiered Camera-Rotation Anti-Flash Guard for Shaders & Path-Tracing / Voxel-GI Packs (`OculusCompat`, `HiZOcclusionCuller`)**:
+  - Added `OculusCompat.getCurrentShaderPackName()` and zero-allocation `isPathTracingOrVoxelGiShader()` detection (covering `IterationRP / ITRP`, `Eclipse`, `Sundial`, `SEUS PTGI`, `Rethinking Voxels`, etc.).
+  - Keeps 100% full Hi-Z speed when stationary or without shaders, gently tightens Chunk Hi-Z rotation thresholds under standard shaders (`dot >= 0.985`), and applies strict rotation + 2-frame streak + conservative AABB inflation (`dot >= 0.9965`, `reqStreak = 2`, `0.85..1.75m`) under path-tracing/voxel-GI shaders to prevent 1-frame viewport-edge sky-radiance flashes when turning the camera in dark rooms.
+- **Native `Flerovium` Auto-Yield (`RenderPulsePlatform`, `RenderPulseMixinPlugin`, `GpuParticleRenderer`)**:
+  - Automatically detects **Flerovium** (`flerovium`) at both Mixin-plugin load time and runtime, cleanly yielding only the overlapping GPU particle batcher (`SingleQuadParticleMixin` / `ForgeParticleRenderMixin` / `NeoForgeParticleRenderMixin`) while keeping BER GPU VBO Cache, Shadow Pass VBO Reuse, Hi-Z Occlusion, Entity Deduplication, Chunk Pacing, and 3D FSR 1.0 fully active.
+- **Documentation & Tooltips**:
+  - Updated `F6` Hi-Z tooltips (`zh_cn` / `en_us`) and `README.md` with clear CPU-vs-GPU bottleneck expectations, optimization-mod compatibility matrix (Gnetum/Exordium/GGTU/Flerovium/EntityCulling/ModernUI), and path-tracing shader guidance.
+
 ## [3.0.5] - 2026-12-05
 
 ### Deep Full-Codebase Audit Release (28 Fixes Across All 7 Targets: 9 P0 + 11 P1 + 8 P2)

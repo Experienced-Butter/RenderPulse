@@ -210,7 +210,20 @@ public final class GpuParticleRenderer {
     public static int getLastDrawCount() { return lastDrawCount; }
     public static boolean isPersistentActive() { return RING.isPersistentActive(); }
 
+    private static boolean loggedExternalParticleYield = false;
+
     public static boolean isActive() {
+        String extParticleMod = RenderPulsePlatform.getExternalParticleRendererMod();
+        if (extParticleMod != null) {
+            if (!loggedExternalParticleYield) {
+                loggedExternalParticleYield = true;
+                RenderPulsePlatform.LOGGER.info(
+                        "Detected external particle optimizer '{}'; automatically yielding GPU Particle batcher.",
+                        extParticleMod
+                );
+            }
+            return false;
+        }
         return RenderPulseConfigData.masterEnabled
                 && RenderPulseConfigData.enableGpuParticles
                 && !initFailed

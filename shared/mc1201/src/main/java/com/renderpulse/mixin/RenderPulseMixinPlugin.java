@@ -17,6 +17,7 @@ public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
     private boolean oculusShadowPresent;
     private boolean xaeroMinimapPresent;
     private boolean externalHudCachePresent;
+    private boolean externalParticleRendererPresent;
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -31,6 +32,8 @@ public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
                 || cl.getResource("gnetum.fabric.mixins.json") != null
                 || cl.getResource("dev/tr7zw/exordium/ExordiumMod.class") != null
                 || cl.getResource("exordium.mixins.json") != null;
+        externalParticleRendererPresent = cl.getResource("com/moepus/flerovium/MixinPlugin.class") != null
+                || cl.getResource("flerovium.mixins.json") != null;
     }
 
     @Override
@@ -47,6 +50,14 @@ public class RenderPulseMixinPlugin implements IMixinConfigPlugin {
                         || mixinClassName.endsWith("GuiCacheTailMixin")
                         || mixinClassName.endsWith("GlStateManagerBlendMixin")
                         || mixinClassName.endsWith("XaeroWaypointsPassthroughMixin")
+        )) {
+            return false;
+        }
+        if (externalParticleRendererPresent && (
+                mixinClassName.endsWith("SingleQuadParticleMixin")
+                        || mixinClassName.endsWith("ForgeParticleRenderMixin")
+                        || mixinClassName.endsWith("NeoForgeParticleRenderMixin")
+                        || mixinClassName.endsWith("ParticleAccessor")
         )) {
             return false;
         }
