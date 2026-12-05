@@ -23,7 +23,7 @@
 | `shared/common/` | 加载器与版本无关核心：[RenderPulsePlatform](../shared/common/src/main/java/com/renderpulse/platform/RenderPulsePlatform.java)、[RenderPulseConfigData](../shared/common/src/main/java/com/renderpulse/config/RenderPulseConfigData.java)、[OculusCompat](../shared/common/src/main/java/com/renderpulse/client/OculusCompat.java)、[ModCompatRules](../shared/common/src/main/java/com/renderpulse/client/ModCompatRules.java)、[SableCompat](../shared/common/src/main/java/com/renderpulse/client/SableCompat.java)、[ImmersivePortalsCompat](../shared/common/src/main/java/com/renderpulse/client/ImmersivePortalsCompat.java)、[RenderPassContext](../shared/common/src/main/java/com/renderpulse/client/RenderPassContext.java)、[LightColorCache](../shared/common/src/main/java/com/renderpulse/client/LightColorCache.java)、[PersistentRingBuffer](../shared/common/src/main/java/com/renderpulse/client/gl/PersistentRingBuffer.java)、GLSL 着色器与 Profiler |
 | `shared/mc1192/` | MC `1.19.2` 专属客户端管线与 Mixin（`com.mojang.math.Matrix4f`、`PoseStack`、`GuiComponent`、`Registry`、`popPush("destroyProgress")` 阶段锚点与 Oculus 1.6.x 适配） |
 | `shared/mc1201/` | MC `1.20.1` 专属客户端管线与 Mixin（`org.joml.Matrix4f`、`GuiGraphics`、`BuiltInRegistries`、同时支持 Iris/Oculus 1.7+ 与 Legacy Oculus 1.6.x 阴影钩子） |
-| `shared/mc1211/` | MC `1.21.1` 专属客户端管线与 Mixin（`DeltaTracker` 双签名、`DataComponents` 指纹、`FacingCameraMode.LOOKAT_XYZ` 粒子护盾、`Sodium 0.6` 与 Iris 1.7/1.8 `@Coerce` 适配） |
+| `shared/mc1211/` | MC `1.21.1` 专属客户端管线与 Mixin（`DeltaTracker` 双签名、`DataComponents` 指纹、`FacingCameraMode.LOOKAT_XYZ` 粒子护盾、`Sodium 0.6+/0.8+` 与 Iris 1.7/1.8 `@Coerce` 适配） |
 | `targets/<ver>-<loader>/` | 7 个独立构建工程（`1.19.2-forge`、`1.20.1-forge`、`1.20.1-neoforge`、`1.20.1-fabric`、`1.21.1-neoforge`、`1.21.1-fabric`、`1.21.1-forge`），负责服务端安全隔离入口、生命周期事件、配置桥接与命令注册 |
 
 ### 条件 Mixin 加载与让权（`RenderPulseMixinPlugin`）
@@ -43,18 +43,33 @@
 ## 3. 单帧渲染调度时序 / Per-Frame Pipeline Order
 
 ```mermaid
-flowchart LR
-    A["GameRendererUpscaleMixin (prio 500)<br/>WorldUpscaler.beginWorldPass"] --> B["Terrain Chunks & Lighting<br/>Embeddium/Sodium Hi-Z + Pacer + LightColorCache"]
-    B --> C["Entities & BlockEntities<br/>DenseEntityOptimizer + BerMeshCacheManager"]
-    C --> D["Post-BlockEntities Stage<br/>(Forge/Fabric Stage or destroyProgress)"]
-    D --> D1["1. Opaque BER VBOs"]
-    D1 --> D2["2. InstancedBerRenderer"]
-    D2 --> D3["3. Hi-Z 2.0 Compute Pyramid"]
-    D3 --> D4["4. Translucent BER VBOs"]
-    D4 --> E["GpuParticleRenderer<br/>(PersistentRingBuffer + Instanced Quads)"]
-    E --> F["GameRendererUpscaleTailMixin (prio 2000)<br/>FSR 1.0 EASU+RCAS + Depth Blit -> Main Target"]
-    F --> G["GpuHudCache<br/>(Offscreen HUD FBO + Xaero/YSM Passthrough)"]
-    G --> H["GameRenderer.render RETURN<br/>RenderPassContext.reset + ensureEnded Guards"]
+flowchart TD
+    subgraph S1["1. 3D World Entry (Priority 500)"]
+        A["GameRendererUpscaleMixin: WorldUpscaler.beginWorldPass"]
+    end
+
+    subgraph S2["2. World Geometry & Culling"]
+        B["Terrain Chunks & Lighting: Embeddium/Sodium Hi-Z + Pacer + LightColorCache"]
+        C["Entities & BlockEntities: DenseEntityOptimizer + BerMeshCacheManager"]
+        B --> C
+    end
+
+    subgraph S3["3. Post-BlockEntities GPU Stage"]
+        D1["Opaque BER VBOs (BerMeshCacheManager)"]
+        D2["Instanced Static BERs (InstancedBerRenderer)"]
+        D3["Hi-Z 2.0 Compute Pyramid (512x512, 3-Slot Coherent SSBO)"]
+        D4["Translucent BER VBOs & GPU Particles (PersistentRingBuffer)"]
+        D1 --> D2 --> D3 --> D4
+    end
+
+    subgraph S4["4. 3D Upscale, 2D HUD & Frame Cleanup"]
+        F["GameRendererUpscaleTailMixin (Priority 2000): FSR 1.0 EASU+RCAS + Depth Blit"]
+        G["GpuHudCache: Offscreen HUD FBO + Xaero/YSM Live Passthrough"]
+        H["GameRenderer.render RETURN: RenderPassContext.reset + ensureEnded Guards"]
+        F --> G --> H
+    end
+
+    S1 --> S2 --> S3 --> S4
 ```
 
 > - **多通道 / 传送门隔离**：[RenderPassContext](../shared/common/src/main/java/com/renderpulse/client/RenderPassContext.java) 追踪嵌套 `renderLevel` 深度并与 `ImmersivePortalsCompat` 联动，所有嵌套/传送门/自定义相机 FBO 通道均自动跳过主世界缓存与缩放，避免污染主帧状态。

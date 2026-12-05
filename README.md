@@ -96,7 +96,7 @@ renderpulse-v3/
 ├── docs/
 │   └── ARCHITECTURE.md       # Technical implementation & OpenGL/Mixin architecture guide
 ├── releases/
-│   └── v3.0.0/               # Per-loader prebuilt ZIP bundles (Forge / NeoForge / Fabric) + SHA256SUMS.txt
+│   └── v3.0.7/               # Per-loader prebuilt ZIP bundles (Forge / NeoForge / Fabric) + SHA256SUMS.txt
 ├── shared/
 │   ├── common/               # Loader-agnostic config store, JSON persistence, shaders, profiler, budget tracker
 │   ├── mc1192/               # MC 1.19.2 shared client pipelines & mixins
