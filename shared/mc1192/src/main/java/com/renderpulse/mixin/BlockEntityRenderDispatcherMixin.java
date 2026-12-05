@@ -35,7 +35,7 @@ public abstract class BlockEntityRenderDispatcherMixin {
     private static final ThreadLocal<Long> renderpulse$startNs = new ThreadLocal<>();
 
     @Unique
-    private static final ThreadLocal<Boolean> renderpulse$pushedFade = new ThreadLocal<>();
+    private static final ThreadLocal<PoseStack> renderpulse$pushedFadePose = new ThreadLocal<>();
 
     @Inject(
             method = "setupAndRender",
@@ -68,32 +68,40 @@ public abstract class BlockEntityRenderDispatcherMixin {
             return;
         }
         if (HiZOcclusionCuller.isActive() && !BerCullingHelper.isNeverCull(blockEntity)) {
-            AABB aabb = BerCullingHelper.getRenderBoundingBox(blockEntity);
-            if (aabb == null || aabb.getXsize() > 64.0 || aabb.getYsize() > 64.0 || aabb.getZsize() > 64.0) {
-                aabb = new AABB(blockEntity.getBlockPos()).inflate(1.5);
-            }
-            if (HiZOcclusionCuller.testAndSubmitBer(blockEntity.getBlockPos().asLong(), aabb)) {
-                RenderPulseProfiler.recordBerCulled();
-                ci.cancel();
-                return;
+            boolean accurateBounds = BerCullingHelper.hasAccurateRenderBounds();
+            boolean skipHiZ = (!accurateBounds && (renderer.shouldRenderOffScreen(blockEntity)
+                    || com.renderpulse.client.ModCompatRules.isDynamicEcosystemBer(
+                    RenderPulseProfiler.getTypeId(blockEntity.getType()), renderer.getClass())));
+            if (!skipHiZ) {
+                AABB aabb = BerCullingHelper.getRenderBoundingBox(blockEntity);
+                if (!BerCullingHelper.isInfiniteOrOversizedAabb(aabb)) {
+                    if (HiZOcclusionCuller.testAndSubmitBer(blockEntity.getBlockPos().asLong(), aabb)) {
+                        RenderPulseProfiler.recordBerCulled();
+                        ci.cancel();
+                        return;
+                    }
+                }
             }
         }
         if (BerMeshCacheManager.tryHandleCached(blockEntity, renderer, partialTick)) {
             ci.cancel();
             return;
         }
+        if (renderpulse$pushedFadePose.get() != null && renderpulse$pushedFadePose.get() != poseStack) {
+            renderpulse$pushedFadePose.remove();
+        }
         float fadeScale = BerCullingHelper.getSmoothFadeScale(blockEntity, renderer, cam);
-        if (fadeScale < 0.999f) {
+        if (fadeScale < 0.999f && renderpulse$pushedFadePose.get() == null) {
             poseStack.pushPose();
             poseStack.translate(0.5, 0.5, 0.5);
             poseStack.scale(fadeScale, fadeScale, fadeScale);
             poseStack.translate(-0.5, -0.5, -0.5);
-            renderpulse$pushedFade.set(Boolean.TRUE);
-        } else if (InstancedBerRenderer.trySubmitInstanced(blockEntity, renderer, partialTick, cam)) {
+            renderpulse$pushedFadePose.set(poseStack);
+        } else if (fadeScale >= 0.999f && InstancedBerRenderer.trySubmitInstanced(blockEntity, renderer, partialTick, cam)) {
             ci.cancel();
             return;
         }
-        if (RenderPulseConfigData.showProfilerHud || com.renderpulse.client.RenderPulseBenchmark.isRunning()) {
+        if (RenderPulseProfiler.isProfilingActive()) {
             renderpulse$startNs.set(System.nanoTime());
         }
     }
@@ -110,8 +118,8 @@ public abstract class BlockEntityRenderDispatcherMixin {
             MultiBufferSource bufferSource,
             CallbackInfo ci
     ) {
-        if (Boolean.TRUE.equals(renderpulse$pushedFade.get())) {
-            renderpulse$pushedFade.remove();
+        if (renderpulse$pushedFadePose.get() == poseStack) {
+            renderpulse$pushedFadePose.remove();
             poseStack.popPose();
         }
         Long start = renderpulse$startNs.get();

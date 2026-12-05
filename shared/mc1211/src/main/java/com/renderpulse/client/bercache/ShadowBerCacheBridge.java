@@ -25,6 +25,8 @@ public final class ShadowBerCacheBridge {
 
     private static long shadowFrame = 0L;
     private static boolean shadowPassActive = false;
+    private static boolean shadowCamValid = false;
+    private static boolean drawHookVerified = false;
     private static boolean shadowOnlyLight = false;
     private static boolean shadowDisabledOnError = false;
     private static double shadowCamX = 0.0;
@@ -52,9 +54,15 @@ public final class ShadowBerCacheBridge {
                 && RenderPulseConfigData.enableShadowBerMeshCache;
     }
 
+    public static void resetShadowPassActive() {
+        shadowPassActive = false;
+        shadowCamValid = false;
+    }
+
     public static void onShadowPassStart() {
         shadowFrame++;
         shadowPassActive = true;
+        shadowCamValid = false;
         shadowOnlyLight = false;
         frameShadowHits = 0;
         frameShadowOpaqueDraws = 0;
@@ -63,14 +71,17 @@ public final class ShadowBerCacheBridge {
     }
 
     public static void beginShadowBlockEntities(double camX, double camY, double camZ, boolean onlyLight) {
-        shadowCamX = camX;
-        shadowCamY = camY;
-        shadowCamZ = camZ;
         shadowOnlyLight = onlyLight;
+        if (!onlyLight) {
+            shadowCamX = camX;
+            shadowCamY = camY;
+            shadowCamZ = camZ;
+            shadowCamValid = true;
+        }
     }
 
     public static boolean tryHandleShadowCached(BlockEntity be, float partialTick) {
-        if (!shadowPassActive || shadowOnlyLight || !isEnabled()) {
+        if (!shadowPassActive || !shadowCamValid || !drawHookVerified || shadowOnlyLight || !isEnabled()) {
             return false;
         }
         CachedBerSection sec = BerMeshCacheManager.lookupStaticSectionForShadow(be, partialTick);
@@ -86,7 +97,8 @@ public final class ShadowBerCacheBridge {
     }
 
     public static void drawShadowCached(Matrix4f shadowModelView, Matrix4f shadowProjection, boolean transparentPass) {
-        if (!shadowPassActive || shadowOnlyLight || !isEnabled()
+        drawHookVerified = true;
+        if (!shadowPassActive || !shadowCamValid || !isEnabled()
                 || shadowModelView == null || shadowProjection == null
                 || SHADOW_ACTIVE_SECTIONS.isEmpty()) {
             return;
@@ -108,6 +120,7 @@ public final class ShadowBerCacheBridge {
         Matrix4f mv = new Matrix4f();
         int drawCalls = 0;
         int prevDrawFbo = com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        int prevReadFbo = com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
         boolean prevCull = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_CULL_FACE);
         try {
             BufferUploader.reset();
@@ -115,10 +128,8 @@ public final class ShadowBerCacheBridge {
                 RenderType rt = e.getKey();
                 List<CachedBerSection> list = e.getValue();
                 rt.setupRenderState();
-                // Preserve Oculus/Iris Shadow Pass culling state (e.g. reversed/disabled culling)
-                if (prevCull) {
-                    RenderSystem.enableCull();
-                } else {
+                // Respect global shadow cull disable without forcing culling onto NO_CULL double-sided RenderTypes
+                if (!prevCull) {
                     RenderSystem.disableCull();
                 }
                 try {
@@ -160,8 +171,15 @@ public final class ShadowBerCacheBridge {
             shadowDisabledOnError = true;
             SHADOW_ACTIVE_SECTIONS.clear();
         } finally {
-            if (com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING) != prevDrawFbo) {
-                com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, prevDrawFbo);
+            int curDraw = com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            int curRead = com.mojang.blaze3d.platform.GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
+            if (curDraw != prevDrawFbo || curRead != prevReadFbo) {
+                if (prevDrawFbo == prevReadFbo) {
+                    com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, prevDrawFbo);
+                } else {
+                    com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
+                    com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
+                }
             }
             BufferUploader.reset();
         }

@@ -43,7 +43,7 @@ public final class WorldUpscalerShaders {
             float lanczos2Weight(vec2 d, vec2 dir, vec2 stretch, float lob) {
                 float x = dot(d, dir) * stretch.x;
                 float y = dot(d, vec2(-dir.y, dir.x)) * stretch.y;
-                float dist2 = min(x * x + y * y, 4.0);
+                float dist2 = min(x * x + y * y, 1.0 / lob);
                 float a = (2.0 / 5.0) * dist2 - 1.0;
                 float b = lob * dist2 - 1.0;
                 a *= a;
@@ -171,7 +171,7 @@ public final class WorldUpscalerShaders {
 
                 // Compute conservative negative lobe weight capped so (1 - 4 * lobe) >= 0.25
                 vec3 hitMin = min(mn4, e) / max(4.0 * mx4, vec3(1e-4));
-                vec3 hitMax = (vec3(1.0) - max(mx4, e)) / max(4.0 * mn4 - vec3(4.0), vec3(-1e-4));
+                vec3 hitMax = (vec3(1.0) - max(mx4, e)) / min(4.0 * mn4 - vec3(4.0), vec3(-1e-4));
                 vec3 lobe3 = max(-hitMin, hitMax);
                 float peak = max(max(lobe3.r, lobe3.g), lobe3.b);
                 float limit = 0.1875 * clamp(uSharpness, 0.0, 1.0) * (0.5 + 0.5 * nzWeight);

@@ -41,13 +41,19 @@ public abstract class RenderTargetViewportMixin {
         boolean wasOffscreen = WorldUpscaler.isOffscreenFlagRaw();
         if ((Object) this != wt) {
             WorldUpscaler.setOffscreenTargetBound(true, this.frameBufferId);
-            if (!setViewport) {
+            if (!setViewport
+                    && GlStateManager.Viewport.x() == 0
+                    && GlStateManager.Viewport.y() == 0
+                    && GlStateManager.Viewport.width() == wt.viewWidth
+                    && GlStateManager.Viewport.height() == wt.viewHeight) {
                 GlStateManager._viewport(0, 0, this.viewWidth, this.viewHeight);
             }
         } else {
             WorldUpscaler.setOffscreenTargetBound(false, -1);
             if (!setViewport && (wasOffscreen
-                    || (GlStateManager.Viewport.width() == WorldUpscaler.getNativeWidth()
+                    || (GlStateManager.Viewport.x() == 0
+                    && GlStateManager.Viewport.y() == 0
+                    && GlStateManager.Viewport.width() == WorldUpscaler.getNativeWidth()
                     && GlStateManager.Viewport.height() == WorldUpscaler.getNativeHeight()))) {
                 GlStateManager._viewport(0, 0, this.viewWidth, this.viewHeight);
             }

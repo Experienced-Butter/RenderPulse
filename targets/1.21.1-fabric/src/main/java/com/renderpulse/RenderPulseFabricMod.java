@@ -2,6 +2,7 @@ package com.renderpulse;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.renderpulse.client.LightColorCache;
+import com.renderpulse.client.RenderPulseBenchmark;
 import com.renderpulse.client.RenderPulseFabricCommands;
 import com.renderpulse.client.RenderPulseHud;
 import com.renderpulse.client.bercache.BerMeshCacheManager;
@@ -68,6 +69,7 @@ public class RenderPulseFabricMod implements ClientModInitializer {
         );
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            RenderPulseBenchmark.onLoggingOut();
             BerMeshCacheManager.onLoggingOut();
             InstancedBerRenderer.onLoggingOut();
             HiZOcclusionCuller.onLoggingOut();

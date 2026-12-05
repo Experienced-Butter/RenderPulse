@@ -84,7 +84,7 @@ public final class RenderPulseHud {
         if (!RenderPulseConfigData.showProfilerHud) return;
 
         Minecraft mc = Minecraft.getInstance();
-        if (mc.options.renderDebug) return;
+        if (mc.options.hideGui || mc.options.renderDebug) return;
 
         boolean active = RenderPulseConfigData.masterEnabled;
         boolean shader = OculusCompat.isShaderPackInUse();

@@ -309,7 +309,8 @@ public final class BerCullingHelper {
             }
         }
 
-        if (cachedKeepNoModel && isProxyEligible(type)) {
+        if (cachedKeepNoModel && (isProxyEligible(type)
+                || blockEntity.getBlockState().getRenderShape() == net.minecraft.world.level.block.RenderShape.ENTITYBLOCK_ANIMATED)) {
             return Decision.RENDER_FULL;
         }
 
@@ -324,13 +325,17 @@ public final class BerCullingHelper {
 
         boolean isOffscreenRenderer = renderer.shouldRenderOffScreen(blockEntity);
 
-        // Frustum guard for greedy "shouldRenderOffScreen" BERs (disabled during shadow pass)
-        if (isOffscreenRenderer && cachedGlobalFrustum && !shadowPass) {
+        // Frustum guard for greedy "shouldRenderOffScreen" BERs (disabled during shadow pass,
+        // on platforms without accurate render bounds like Fabric, or on infinite-extent BERs like Create tracks)
+        if (isOffscreenRenderer && cachedGlobalFrustum && !shadowPass && hasAccurateRenderBounds()) {
             Frustum frustum = currentFrustum;
             if (frustum != null) {
-                AABB box = getBoundedRenderBox(renderer, blockEntity, pos);
-                if (!frustum.isVisible(box)) {
-                    return Decision.CULL;
+                AABB raw = getRenderBoundingBox(renderer, blockEntity);
+                if (raw != null && !isInfiniteAabb(raw)) {
+                    AABB box = raw.getSize() > 48.0 ? getBoundedRenderBox(renderer, blockEntity, pos) : raw;
+                    if (!frustum.isVisible(box)) {
+                        return Decision.CULL;
+                    }
                 }
             }
         }
@@ -381,6 +386,9 @@ public final class BerCullingHelper {
         if (!cachedMaster || !cachedBerEnabled || cachedProxyMode != RenderPulseConfigData.ProxyLodMode.OFF) {
             return 1.0f;
         }
+        if (isNonMainWorldBlockEntity(blockEntity)) {
+            return 1.0f;
+        }
         BlockEntityType<?> type = blockEntity.getType();
         if (cachedKeepNoModel || !isProxyEligible(type)) {
             return 1.0f;
@@ -406,22 +414,60 @@ public final class BerCullingHelper {
 
     private static volatile boolean berBoundsChecked = false;
     private static volatile MethodHandle berRendererBoundsHandle = null;
+    private static volatile MethodHandle beBoundsHandle = null;
 
-    @SuppressWarnings("unchecked")
-    public static <T extends BlockEntity> AABB getRenderBoundingBox(BlockEntityRenderer<T> renderer, T be) {
+    private static void ensureBoundsHandles() {
         if (!berBoundsChecked) {
             berBoundsChecked = true;
+            MethodHandles.Lookup lookup = MethodHandles.publicLookup();
             try {
-                berRendererBoundsHandle = MethodHandles.publicLookup().unreflect(
+                berRendererBoundsHandle = lookup.unreflect(
                         BlockEntityRenderer.class.getMethod("getRenderBoundingBox", BlockEntity.class));
             } catch (Throwable ignored) {
                 berRendererBoundsHandle = null;
             }
+            try {
+                beBoundsHandle = lookup.unreflect(
+                        BlockEntity.class.getMethod("getRenderBoundingBox"));
+            } catch (Throwable ignored) {
+                beBoundsHandle = null;
+            }
         }
+    }
+
+    public static boolean hasAccurateRenderBounds() {
+        ensureBoundsHandles();
+        return berRendererBoundsHandle != null || beBoundsHandle != null;
+    }
+
+    public static boolean isInfiniteAabb(AABB aabb) {
+        return aabb == null
+                || !Double.isFinite(aabb.minX) || !Double.isFinite(aabb.maxX)
+                || !Double.isFinite(aabb.minY) || !Double.isFinite(aabb.maxY)
+                || !Double.isFinite(aabb.minZ) || !Double.isFinite(aabb.maxZ);
+    }
+
+    public static boolean isInfiniteOrOversizedAabb(AABB aabb) {
+        return isInfiniteAabb(aabb)
+                || aabb.getXsize() > 64.0 || aabb.getYsize() > 64.0 || aabb.getZsize() > 64.0;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static <T extends BlockEntity> AABB getRenderBoundingBox(BlockEntityRenderer<T> renderer, T be) {
+        ensureBoundsHandles();
         MethodHandle handle = berRendererBoundsHandle;
         if (handle != null && renderer != null && be != null) {
             try {
                 Object res = handle.invoke(renderer, be);
+                if (res instanceof AABB aabb) {
+                    return aabb;
+                }
+            } catch (Throwable ignored) {}
+        }
+        MethodHandle beHandle = beBoundsHandle;
+        if (beHandle != null && be != null) {
+            try {
+                Object res = beHandle.invoke(be);
                 if (res instanceof AABB aabb) {
                     return aabb;
                 }

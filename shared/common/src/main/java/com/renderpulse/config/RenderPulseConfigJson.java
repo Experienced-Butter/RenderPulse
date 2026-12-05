@@ -154,8 +154,15 @@ public final class RenderPulseConfigJson {
         }
 
         void applyToData() {
-            RenderPulseConfigData.masterEnabled = masterEnabled;
-            RenderPulseConfigData.activePreset = activePreset != null ? activePreset : PresetMode.BALANCED;
+            PresetMode resolvedPreset = activePreset != null ? activePreset : PresetMode.BALANCED;
+            boolean resolvedMaster = masterEnabled;
+            if (!resolvedMaster) {
+                resolvedPreset = PresetMode.OFF;
+            } else if (resolvedPreset == PresetMode.OFF) {
+                resolvedMaster = false;
+            }
+            RenderPulseConfigData.masterEnabled = resolvedMaster;
+            RenderPulseConfigData.activePreset = resolvedPreset;
             RenderPulseConfigData.showProfilerHud = showProfilerHud;
             RenderPulseConfigData.enableBerLodCulling = enableBerLodCulling;
             RenderPulseConfigData.nearFullDetailDistance = clamp(nearFullDetailDistance, 4.0, 128.0);
@@ -175,11 +182,11 @@ public final class RenderPulseConfigJson {
             RenderPulseConfigData.enableLightColorCache = enableLightColorCache;
             RenderPulseConfigData.enableShadowPassCulling = enableShadowPassCulling;
             RenderPulseConfigData.enableShadowBerMeshCache = enableShadowBerMeshCache;
-            if (detailBerPrefixes != null) RenderPulseConfigData.detailBerPrefixes = List.copyOf(detailBerPrefixes);
-            if (neverCullIds != null) RenderPulseConfigData.neverCullIds = List.copyOf(neverCullIds);
+            if (detailBerPrefixes != null) RenderPulseConfigData.detailBerPrefixes = safeCopyList(detailBerPrefixes);
+            if (neverCullIds != null) RenderPulseConfigData.neverCullIds = safeCopyList(neverCullIds);
             RenderPulseConfigData.keepNoModelBers = keepNoModelBers;
             RenderPulseConfigData.proxyLodMode = proxyLodMode != null ? proxyLodMode : ProxyLodMode.OFF;
-            if (proxyBoxPrefixes != null) RenderPulseConfigData.proxyBoxPrefixes = List.copyOf(proxyBoxPrefixes);
+            if (proxyBoxPrefixes != null) RenderPulseConfigData.proxyBoxPrefixes = safeCopyList(proxyBoxPrefixes);
             RenderPulseConfigData.enableChunkRebuildCoalescing = enableChunkRebuildCoalescing;
             RenderPulseConfigData.chunkCoalesceWindowMs = clampInt(chunkCoalesceWindowMs, 0, 500);
             RenderPulseConfigData.enableChunkUploadPacing = enableChunkUploadPacing;
@@ -198,6 +205,10 @@ public final class RenderPulseConfigJson {
             RenderPulseConfigData.defaultEntityMaxDistance = clamp(defaultEntityMaxDistance, 16.0, 160.0);
             RenderPulseConfigData.upscaleMode = upscaleMode != null ? upscaleMode : UpscaleMode.OFF;
             RenderPulseConfigData.upscaleSharpness = clamp(upscaleSharpness, 0.0, 1.0);
+        }
+
+        private static List<String> safeCopyList(List<String> src) {
+            return src.stream().filter(java.util.Objects::nonNull).toList();
         }
 
         private static double clamp(double v, double lo, double hi) {

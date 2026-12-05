@@ -1,6 +1,7 @@
 package com.renderpulse.client.particle;
 
 import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.shaders.FogShape;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -11,12 +12,14 @@ import com.renderpulse.config.RenderPulseConfigData;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.ParticleRenderType;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import com.mojang.math.Matrix4f;
 import com.mojang.math.Quaternion;
 import com.mojang.math.Vector3f;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
@@ -50,11 +53,13 @@ public final class GpuParticleRenderer {
             uniform mat4 uProj;
             uniform vec3 uCamRight;
             uniform vec3 uCamUp;
+            uniform int uFogShape;
 
             out vec2 vUv;
             out vec4 vColor;
             out vec2 vLightUv;
             out float vLit;
+            out float vFogDist;
 
             const vec2 CORNERS[6] = vec2[6](
                 vec2(-1.0, -1.0),
@@ -79,6 +84,11 @@ public final class GpuParticleRenderer {
 
                 vec3 worldRel = inPosSize.xyz + (uCamRight * rc.x + uCamUp * rc.y) * inPosSize.w;
                 gl_Position = uProj * uView * vec4(worldRel, 1.0);
+                if (uFogShape == 0) {
+                    vFogDist = length(worldRel);
+                } else {
+                    vFogDist = max(length(worldRel.xz), abs(worldRel.y));
+                }
 
                 // Match vanilla SingleQuadParticle UV orientation:
                 // (-1,-1)->(u1,v1), (-1,1)->(u1,v0), (1,1)->(u0,v0), (1,-1)->(u0,v1)
@@ -97,17 +107,26 @@ public final class GpuParticleRenderer {
             in vec4 vColor;
             in vec2 vLightUv;
             in float vLit;
+            in float vFogDist;
             out vec4 fragColor;
 
             uniform sampler2D uAtlas;
             uniform sampler2D uLightmap;
             uniform float uAlphaCutoff;
+            uniform float uFogStart;
+            uniform float uFogEnd;
+            uniform vec4 uFogColor;
 
             void main() {
                 vec4 tex = texture(uAtlas, vUv) * vColor;
                 if (tex.a < uAlphaCutoff) discard;
                 vec3 lm = (vLit > 0.5) ? vec3(1.0) : texture(uLightmap, vLightUv).rgb;
-                fragColor = vec4(tex.rgb * lm, tex.a);
+                vec4 col = vec4(tex.rgb * lm, tex.a);
+                if (vFogDist > uFogStart && uFogEnd > uFogStart) {
+                    float fogFactor = clamp((vFogDist - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0) * uFogColor.a;
+                    col.rgb = mix(col.rgb, uFogColor.rgb, fogFactor);
+                }
+                fragColor = col;
             }
             """;
 
@@ -167,6 +186,10 @@ public final class GpuParticleRenderer {
     private static int uAtlasLoc = -1;
     private static int uLightmapLoc = -1;
     private static int uAlphaCutoffLoc = -1;
+    private static int uFogStartLoc = -1;
+    private static int uFogEndLoc = -1;
+    private static int uFogColorLoc = -1;
+    private static int uFogShapeLoc = -1;
 
     private static boolean initFailed = false;
     private static boolean capturing = false;
@@ -203,6 +226,7 @@ public final class GpuParticleRenderer {
         lastDrawCount = accDrawsThisFrame;
         accParticlesThisFrame = 0;
         accDrawsThisFrame = 0;
+        capturing = false;
         renderDepth = 0;
     }
 
@@ -252,12 +276,22 @@ public final class GpuParticleRenderer {
         Minecraft mc = Minecraft.getInstance();
         RING.beginFrame();
 
+        int prevProgram = GlStateManager._getInteger(GL20.GL_CURRENT_PROGRAM);
+        int prevActiveTex = GlStateManager._getInteger(GL13.GL_ACTIVE_TEXTURE);
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+        int prevTex0 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        GlStateManager._activeTexture(GL13.GL_TEXTURE1);
+        int prevTex1 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        boolean prevCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        boolean lightLayerOn = false;
+
         try {
             BufferUploader.reset();
             RenderSystem.enableDepthTest();
             RenderSystem.disableCull();
 
             mc.gameRenderer.lightTexture().turnOnLightLayer();
+            lightLayerOn = true;
             int lightmapTexId = RenderSystem.getShaderTexture(2);
             AbstractTexture atlasTex = mc.getTextureManager().getTexture(TextureAtlas.LOCATION_PARTICLES);
 
@@ -269,6 +303,10 @@ public final class GpuParticleRenderer {
             CAM_UP.set(0.0f, 1.0f, 0.0f);
             CAM_UP.transform(camRot);
 
+            ShaderInstance prevShader = RenderSystem.getShader();
+            if (prevShader != null) {
+                prevShader.clear();
+            }
             GlStateManager._glUseProgram(program);
             uploadMat4(uViewLoc, COMBINED_VIEW);
             uploadMat4(uProjLoc, RenderSystem.getProjectionMatrix());
@@ -276,6 +314,20 @@ public final class GpuParticleRenderer {
             GL20.glUniform3f(uCamUpLoc, CAM_UP.x(), CAM_UP.y(), CAM_UP.z());
             GL20.glUniform1i(uAtlasLoc, 0);
             GL20.glUniform1i(uLightmapLoc, 1);
+            if (uFogStartLoc >= 0) GL20.glUniform1f(uFogStartLoc, RenderSystem.getShaderFogStart());
+            if (uFogEndLoc >= 0) GL20.glUniform1f(uFogEndLoc, RenderSystem.getShaderFogEnd());
+            if (uFogColorLoc >= 0) {
+                float[] fc = RenderSystem.getShaderFogColor();
+                if (fc != null && fc.length >= 4) {
+                    GL20.glUniform4f(uFogColorLoc, fc[0], fc[1], fc[2], fc[3]);
+                } else {
+                    GL20.glUniform4f(uFogColorLoc, 0f, 0f, 0f, 0f);
+                }
+            }
+            if (uFogShapeLoc >= 0) {
+                FogShape shape = RenderSystem.getShaderFogShape();
+                GL20.glUniform1i(uFogShapeLoc, shape != null ? shape.getIndex() : 0);
+            }
 
             GlStateManager._activeTexture(GL13.GL_TEXTURE1);
             GlStateManager._bindTexture(lightmapTexId);
@@ -300,7 +352,7 @@ public final class GpuParticleRenderer {
                 RenderSystem.depthMask(true);
                 RenderSystem.enableBlend();
                 RenderSystem.defaultBlendFunc();
-                GL20.glUniform1f(uAlphaCutoffLoc, 0.004f);
+                GL20.glUniform1f(uAlphaCutoffLoc, 0.1f);
                 drawBatch(TRANSLUCENT_BATCH);
             }
         } catch (Throwable t) {
@@ -308,17 +360,25 @@ public final class GpuParticleRenderer {
             initFailed = true;
         } finally {
             RING.endFrame();
+            if (lightLayerOn) {
+                mc.gameRenderer.lightTexture().turnOffLightLayer();
+            }
             GlStateManager._activeTexture(GL13.GL_TEXTURE1);
-            GlStateManager._bindTexture(0);
+            GlStateManager._bindTexture(prevTex1);
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-            GlStateManager._bindTexture(0);
+            GlStateManager._bindTexture(prevTex0);
+            GlStateManager._activeTexture(prevActiveTex);
             GlStateManager._glBindVertexArray(0);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
-            GlStateManager._glUseProgram(0);
+            GlStateManager._glUseProgram(prevProgram);
             BufferUploader.reset();
             RenderSystem.disableBlend();
             RenderSystem.depthMask(true);
-            RenderSystem.enableCull();
+            if (prevCull) {
+                RenderSystem.enableCull();
+            } else {
+                RenderSystem.disableCull();
+            }
 
             OPAQUE_BATCH.clear();
             LIT_BATCH.clear();
@@ -331,7 +391,7 @@ public final class GpuParticleRenderer {
         long byteOffset = RING.writeFloats(batch.data, batch.floatCount);
         if (byteOffset < 0L) return;
 
-        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, RING.getBufferId());
+        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, RING.getLastWriteBufferId());
         for (int a = 0; a < 4; a++) {
             GL20.glEnableVertexAttribArray(a);
             GL20.glVertexAttribPointer(a, 4, GL11.GL_FLOAT, false, STRIDE_BYTES, byteOffset + (long) a * 16L);
@@ -356,6 +416,9 @@ public final class GpuParticleRenderer {
             GL20.glDeleteProgram(program);
             program = 0;
         }
+        uViewLoc = uProjLoc = uCamRightLoc = uCamUpLoc = -1;
+        uAtlasLoc = uLightmapLoc = uAlphaCutoffLoc = -1;
+        uFogStartLoc = uFogEndLoc = uFogColorLoc = uFogShapeLoc = -1;
         OPAQUE_BATCH.clear();
         LIT_BATCH.clear();
         TRANSLUCENT_BATCH.clear();
@@ -364,6 +427,7 @@ public final class GpuParticleRenderer {
     }
 
     private static void uploadMat4(int loc, Matrix4f mat) {
+        if (loc < 0) return;
         MAT_BUF.clear();
         mat.store(MAT_BUF);
         MAT_BUF.rewind();
@@ -373,11 +437,19 @@ public final class GpuParticleRenderer {
     private static boolean ensureProgram() {
         if (initFailed) return false;
         if (program != 0 && vao != 0) return true;
+        int newVao = 0;
+        int vs = 0;
+        int fs = 0;
+        int prog = 0;
         try {
-            vao = GL30.glGenVertexArrays();
-            int vs = compileShader(GL20.GL_VERTEX_SHADER, VERT_SRC);
-            int fs = compileShader(GL20.GL_FRAGMENT_SHADER, FRAG_SRC);
-            int prog = GL20.glCreateProgram();
+            if (!GL.getCapabilities().OpenGL33) {
+                initFailed = true;
+                return false;
+            }
+            newVao = GL30.glGenVertexArrays();
+            vs = compileShader(GL20.GL_VERTEX_SHADER, VERT_SRC);
+            fs = compileShader(GL20.GL_FRAGMENT_SHADER, FRAG_SRC);
+            prog = GL20.glCreateProgram();
             GL20.glAttachShader(prog, vs);
             GL20.glAttachShader(prog, fs);
             GL20.glLinkProgram(prog);
@@ -385,7 +457,10 @@ public final class GpuParticleRenderer {
                 throw new IllegalStateException(GL20.glGetProgramInfoLog(prog));
             }
             GL20.glDeleteShader(vs);
+            vs = 0;
             GL20.glDeleteShader(fs);
+            fs = 0;
+            vao = newVao;
             program = prog;
             uViewLoc = GL20.glGetUniformLocation(program, "uView");
             uProjLoc = GL20.glGetUniformLocation(program, "uProj");
@@ -394,8 +469,16 @@ public final class GpuParticleRenderer {
             uAtlasLoc = GL20.glGetUniformLocation(program, "uAtlas");
             uLightmapLoc = GL20.glGetUniformLocation(program, "uLightmap");
             uAlphaCutoffLoc = GL20.glGetUniformLocation(program, "uAlphaCutoff");
+            uFogStartLoc = GL20.glGetUniformLocation(program, "uFogStart");
+            uFogEndLoc = GL20.glGetUniformLocation(program, "uFogEnd");
+            uFogColorLoc = GL20.glGetUniformLocation(program, "uFogColor");
+            uFogShapeLoc = GL20.glGetUniformLocation(program, "uFogShape");
             return true;
         } catch (Throwable t) {
+            if (vs != 0) GL20.glDeleteShader(vs);
+            if (fs != 0) GL20.glDeleteShader(fs);
+            if (prog != 0) GL20.glDeleteProgram(prog);
+            if (newVao != 0) GL30.glDeleteVertexArrays(newVao);
             RenderPulsePlatform.LOGGER.error("Failed to init GPU Particle Renderer shader", t);
             initFailed = true;
             return false;
@@ -407,7 +490,9 @@ public final class GpuParticleRenderer {
         GL20.glShaderSource(sh, src);
         GL20.glCompileShader(sh);
         if (GL20.glGetShaderi(sh, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
-            throw new IllegalStateException(GL20.glGetShaderInfoLog(sh));
+            String log = GL20.glGetShaderInfoLog(sh);
+            GL20.glDeleteShader(sh);
+            throw new IllegalStateException(log);
         }
         return sh;
     }

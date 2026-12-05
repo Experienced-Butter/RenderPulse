@@ -10,13 +10,11 @@ import net.minecraft.client.renderer.RenderType;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
- * MC 1.21.1 MultiBufferSource capturer backed by ByteBufferBuilder + MeshData
- * so Oculus/Iris extended vertex formats work natively across all mods.
+ * MC 1.21.1 MultiBufferSource capturer backed by a bounded pool of ByteBufferBuilders + MeshData
+ * so Oculus/Iris extended vertex formats work natively across all mods without unbounded off-heap growth.
  */
 public final class BerCaptureSource implements MultiBufferSource {
 
@@ -36,13 +34,16 @@ public final class BerCaptureSource implements MultiBufferSource {
         @Override public VertexConsumer setNormal(float x, float y, float z) { return this; }
     }
 
+    private static final NoopVertexConsumer NOOP = new NoopVertexConsumer();
+
     private static final class PooledBuilder {
         final ByteBufferBuilder byteBuf = new ByteBufferBuilder(INITIAL_BUILDER_BYTES);
         BufferBuilder builder = null;
     }
 
-    private final Map<RenderType, PooledBuilder> builderPool = new HashMap<>(16);
-    private final List<RenderType> usedTypes = new ArrayList<>(4);
+    private final PooledBuilder[] slotBuilders = new PooledBuilder[MAX_RENDER_TYPES_PER_BER];
+    private final RenderType[] slotTypes = new RenderType[MAX_RENDER_TYPES_PER_BER];
+    private int usedSlots = 0;
     private boolean unsupported = false;
     private String rejectReason = null;
 
@@ -54,7 +55,7 @@ public final class BerCaptureSource implements MultiBufferSource {
 
     public void beginCapture() {
         discardActiveBuilders();
-        usedTypes.clear();
+        usedSlots = 0;
         unsupported = false;
         rejectReason = null;
     }
@@ -62,53 +63,58 @@ public final class BerCaptureSource implements MultiBufferSource {
     @Override
     public VertexConsumer getBuffer(RenderType rt) {
         if (unsupported || rt == null) {
-            return new NoopVertexConsumer();
+            return NOOP;
         }
         VertexFormat.Mode mode = rt.mode();
         if (mode != VertexFormat.Mode.QUADS && mode != VertexFormat.Mode.TRIANGLES) {
             unsupported = true;
             rejectReason = "mode:" + mode.name();
-            return new NoopVertexConsumer();
+            return NOOP;
         }
         String reason = detectUnsupportedReason(rt);
         if (reason != null) {
             unsupported = true;
             rejectReason = reason;
-            return new NoopVertexConsumer();
+            return NOOP;
         }
 
-        PooledBuilder pb = builderPool.get(rt);
-        if (pb == null) {
-            if (usedTypes.size() >= MAX_RENDER_TYPES_PER_BER) {
-                unsupported = true;
-                rejectReason = "too_many_rt";
-                return new NoopVertexConsumer();
+        for (int i = 0; i < usedSlots; i++) {
+            if (rt.equals(slotTypes[i])) {
+                PooledBuilder pb = slotBuilders[i];
+                if (pb.builder == null) {
+                    pb.byteBuf.clear();
+                    pb.builder = new BufferBuilder(pb.byteBuf, mode, rt.format());
+                }
+                return pb.builder;
             }
-            pb = new PooledBuilder();
-            builderPool.put(rt, pb);
-        } else if (pb.builder == null && usedTypes.size() >= MAX_RENDER_TYPES_PER_BER) {
+        }
+
+        if (usedSlots >= MAX_RENDER_TYPES_PER_BER) {
             unsupported = true;
             rejectReason = "too_many_rt";
-            return new NoopVertexConsumer();
+            return NOOP;
         }
-
-        if (pb.builder == null) {
-            pb.byteBuf.clear();
-            pb.builder = new BufferBuilder(pb.byteBuf, mode, rt.format());
-            usedTypes.add(rt);
+        int slot = usedSlots++;
+        PooledBuilder pb = slotBuilders[slot];
+        if (pb == null) {
+            pb = new PooledBuilder();
+            slotBuilders[slot] = pb;
         }
+        slotTypes[slot] = rt;
+        pb.byteBuf.clear();
+        pb.builder = new BufferBuilder(pb.byteBuf, mode, rt.format());
         return pb.builder;
     }
 
     public CaptureResult endCapture() {
-        List<CapturedSlice> slices = unsupported ? null : new ArrayList<>(usedTypes.size());
+        List<CapturedSlice> slices = unsupported ? null : new ArrayList<>(usedSlots);
         long hash = 0xCBF29CE484222325L;
 
         try {
-            for (int i = 0; i < usedTypes.size(); i++) {
-                RenderType rt = usedTypes.get(i);
-                PooledBuilder pb = builderPool.get(rt);
-                if (pb == null || pb.builder == null) {
+            for (int i = 0; i < usedSlots; i++) {
+                RenderType rt = slotTypes[i];
+                PooledBuilder pb = slotBuilders[i];
+                if (rt == null || pb == null || pb.builder == null) {
                     continue;
                 }
                 MeshData mesh = null;
@@ -142,7 +148,7 @@ public final class BerCaptureSource implements MultiBufferSource {
             }
         } finally {
             discardActiveBuilders();
-            usedTypes.clear();
+            usedSlots = 0;
         }
 
         if (unsupported || slices == null || slices.isEmpty()) {
@@ -153,18 +159,22 @@ public final class BerCaptureSource implements MultiBufferSource {
 
     public void destroyAll() {
         discardActiveBuilders();
-        usedTypes.clear();
-        for (PooledBuilder pb : builderPool.values()) {
-            pb.byteBuf.close();
+        usedSlots = 0;
+        for (int i = 0; i < MAX_RENDER_TYPES_PER_BER; i++) {
+            PooledBuilder pb = slotBuilders[i];
+            if (pb != null) {
+                pb.byteBuf.close();
+                slotBuilders[i] = null;
+            }
+            slotTypes[i] = null;
         }
-        builderPool.clear();
         unsupported = false;
         rejectReason = null;
     }
 
     private void discardActiveBuilders() {
-        for (int i = 0; i < usedTypes.size(); i++) {
-            PooledBuilder pb = builderPool.get(usedTypes.get(i));
+        for (int i = 0; i < usedSlots; i++) {
+            PooledBuilder pb = slotBuilders[i];
             if (pb != null) {
                 if (pb.builder != null) {
                     try {
@@ -174,29 +184,46 @@ public final class BerCaptureSource implements MultiBufferSource {
                 }
                 pb.byteBuf.clear();
             }
+            slotTypes[i] = null;
         }
     }
 
     private static String detectUnsupportedReason(RenderType rt) {
+        if (rt.isOutline()) return "isOutline";
         String s = rt.toString();
-        if (s.contains("glint") || s.contains("entity_glint") || s.contains("armor_glint")) return "glint";
+        if (s.contains("glint")) return "glint";
         if (s.contains("crumbling")) return "crumbling";
+        if (s.contains("water_mask")) return "water_mask";
         if (s.contains("lines") || s.contains("line_strip")) return "lines";
         if (s.contains("beacon_beam")) return "beacon_beam";
-        if (s.contains("end_portal") || s.contains("end_gateway")) return "end_portal";
+        if (s.contains("end_portal") || s.contains("end_gateway")) return "portal";
         if (s.contains("lightning") || s.contains("energy_swirl")) return "fx_shader";
         if (rt.format().getVertexSize() <= 0) return "empty_fmt";
         return null;
     }
 
-    private static long mixHash(long h, int rtHash, byte[] data) {
+    private static long mixHash(long h, int rtHash, byte[] raw) {
         h ^= rtHash;
         h *= 0x100000001B3L;
-        h ^= data.length;
+        h ^= raw.length;
         h *= 0x100000001B3L;
-        int step = Math.max(1, data.length / 64);
-        for (int i = 0; i < data.length; i += step) {
-            h ^= (data[i] & 0xFFL);
+        int i = 0;
+        int limit = raw.length & ~7;
+        for (; i < limit; i += 8) {
+            long word = ((long) raw[i] & 0xFFL)
+                    | (((long) raw[i + 1] & 0xFFL) << 8)
+                    | (((long) raw[i + 2] & 0xFFL) << 16)
+                    | (((long) raw[i + 3] & 0xFFL) << 24)
+                    | (((long) raw[i + 4] & 0xFFL) << 32)
+                    | (((long) raw[i + 5] & 0xFFL) << 40)
+                    | (((long) raw[i + 6] & 0xFFL) << 48)
+                    | (((long) raw[i + 7] & 0xFFL) << 56);
+            h ^= word;
+            h *= 0x9E3779B97F4A7C15L;
+            h = Long.rotateLeft(h, 27);
+        }
+        for (; i < raw.length; i++) {
+            h ^= (raw[i] & 0xFFL);
             h *= 0x100000001B3L;
         }
         return h;

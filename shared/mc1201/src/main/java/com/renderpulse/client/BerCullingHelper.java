@@ -309,7 +309,8 @@ public final class BerCullingHelper {
             }
         }
 
-        if (cachedKeepNoModel && isProxyEligible(type)) {
+        if (cachedKeepNoModel && (isProxyEligible(type)
+                || blockEntity.getBlockState().getRenderShape() == net.minecraft.world.level.block.RenderShape.ENTITYBLOCK_ANIMATED)) {
             return Decision.RENDER_FULL;
         }
 
@@ -324,13 +325,17 @@ public final class BerCullingHelper {
 
         boolean isOffscreenRenderer = renderer.shouldRenderOffScreen(blockEntity);
 
-        // Frustum guard for greedy "shouldRenderOffScreen" BERs (disabled during shadow pass)
-        if (isOffscreenRenderer && cachedGlobalFrustum && !shadowPass) {
+        // Frustum guard for greedy "shouldRenderOffScreen" BERs (disabled during shadow pass,
+        // on platforms without accurate render bounds like Fabric, or on infinite-extent BERs like Create tracks)
+        if (isOffscreenRenderer && cachedGlobalFrustum && !shadowPass && hasAccurateRenderBounds()) {
             Frustum frustum = currentFrustum;
             if (frustum != null) {
-                AABB box = getBoundedRenderBox(blockEntity, pos);
-                if (!frustum.isVisible(box)) {
-                    return Decision.CULL;
+                AABB raw = getRenderBoundingBox(blockEntity);
+                if (raw != null && !isInfiniteAabb(raw)) {
+                    AABB box = raw.getSize() > 48.0 ? getBoundedRenderBox(blockEntity, pos) : raw;
+                    if (!frustum.isVisible(box)) {
+                        return Decision.CULL;
+                    }
                 }
             }
         }
@@ -381,6 +386,9 @@ public final class BerCullingHelper {
         if (!cachedMaster || !cachedBerEnabled || cachedProxyMode != RenderPulseConfigData.ProxyLodMode.OFF) {
             return 1.0f;
         }
+        if (isNonMainWorldBlockEntity(blockEntity)) {
+            return 1.0f;
+        }
         BlockEntityType<?> type = blockEntity.getType();
         if (cachedKeepNoModel || !isProxyEligible(type)) {
             return 1.0f;
@@ -407,8 +415,7 @@ public final class BerCullingHelper {
     private static volatile boolean beBoundsChecked = false;
     private static volatile MethodHandle beBoundsHandle = null;
 
-    public static AABB getRenderBoundingBox(BlockEntity be) {
-        if (be == null) return null;
+    private static void ensureBoundsHandle() {
         if (!beBoundsChecked) {
             beBoundsChecked = true;
             try {
@@ -418,6 +425,28 @@ public final class BerCullingHelper {
                 beBoundsHandle = null;
             }
         }
+    }
+
+    public static boolean hasAccurateRenderBounds() {
+        ensureBoundsHandle();
+        return beBoundsHandle != null;
+    }
+
+    public static boolean isInfiniteAabb(AABB aabb) {
+        return aabb == null
+                || !Double.isFinite(aabb.minX) || !Double.isFinite(aabb.maxX)
+                || !Double.isFinite(aabb.minY) || !Double.isFinite(aabb.maxY)
+                || !Double.isFinite(aabb.minZ) || !Double.isFinite(aabb.maxZ);
+    }
+
+    public static boolean isInfiniteOrOversizedAabb(AABB aabb) {
+        return isInfiniteAabb(aabb)
+                || aabb.getXsize() > 64.0 || aabb.getYsize() > 64.0 || aabb.getZsize() > 64.0;
+    }
+
+    public static AABB getRenderBoundingBox(BlockEntity be) {
+        if (be == null) return null;
+        ensureBoundsHandle();
         MethodHandle handle = beBoundsHandle;
         if (handle != null) {
             try {

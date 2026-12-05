@@ -59,8 +59,6 @@ public final class WorldUpscaler {
     private static int lastNativeH = 0;
     private static int lastScalePercent = 100;
     private static int lastSharpnessPercent = 50;
-    private static boolean cachedFramebufferSrgb = false;
-    private static int srgbCheckCountdown = 0;
     private static int lastWorldDepthVersion = Integer.MIN_VALUE;
     private static boolean irisChecked = false;
     private static MethodHandle irisDepthVersionGetter = null;
@@ -189,6 +187,7 @@ public final class WorldUpscaler {
         }
 
         if (!ensureShaders()) {
+            mainTarget.bindWrite(true);
             lastActiveThisFrame = false;
             return;
         }
@@ -241,10 +240,6 @@ public final class WorldUpscaler {
             easuTarget = null;
         }
 
-        if (targetChanged || --srgbCheckCountdown <= 0) {
-            cachedFramebufferSrgb = GL11.glIsEnabled(GL30.GL_FRAMEBUFFER_SRGB);
-            srgbCheckCountdown = 120;
-        }
         if (targetChanged) {
             HiZOcclusionCuller.invalidateDepthCache();
         }
@@ -261,6 +256,7 @@ public final class WorldUpscaler {
         activeWorldTarget = worldTarget;
 
         worldTarget.bindWrite(true);
+        RenderSystem.disableScissor();
         RenderSystem.colorMask(true, true, true, true);
         RenderSystem.depthMask(true);
         RenderSystem.clearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -285,7 +281,7 @@ public final class WorldUpscaler {
             return;
         }
 
-        boolean restoreSrgb = cachedFramebufferSrgb;
+        boolean restoreSrgb = GL11.glIsEnabled(GL30.GL_FRAMEBUFFER_SRGB);
         try {
             BufferUploader.reset();
             ShaderInstance prevShader = RenderSystem.getShader();
@@ -387,6 +383,11 @@ public final class WorldUpscaler {
         if (worldTarget != null || easuTarget != null) {
             destroyTargets();
             HiZOcclusionCuller.invalidateDepthCache();
+            Minecraft mc = Minecraft.getInstance();
+            RenderTarget main = mc != null ? mc.getMainRenderTarget() : null;
+            if (main != null) {
+                main.bindWrite(true);
+            }
         }
     }
 
@@ -406,7 +407,7 @@ public final class WorldUpscaler {
         }
     }
 
-    private static int getIrisDepthVersion(RenderTarget rt) {
+    public static int getIrisDepthVersion(RenderTarget rt) {
         if (rt == null) {
             return -1;
         }
@@ -491,7 +492,6 @@ public final class WorldUpscaler {
         lastRenderH = 0;
         lastNativeW = 0;
         lastNativeH = 0;
-        srgbCheckCountdown = 0;
         if (emptyVao != 0) {
             GL30.glDeleteVertexArrays(emptyVao);
             emptyVao = 0;

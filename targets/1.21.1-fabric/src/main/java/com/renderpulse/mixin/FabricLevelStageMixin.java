@@ -42,6 +42,26 @@ public abstract class FabricLevelStageMixin {
         BerMeshCacheManager.onRenderLevelStageOpaque(camera, frustumMatrix, projectionMatrix);
         InstancedBerRenderer.onRenderLevelStage(frustumMatrix, projectionMatrix);
         HiZOcclusionCuller.onAfterBlockEntitiesStage();
+    }
+
+    @Inject(
+            method = "renderLevel",
+            at = @At(
+                    value = "INVOKE_STRING",
+                    target = "Lnet/minecraft/util/profiling/ProfilerFiller;popPush(Ljava/lang/String;)V",
+                    args = "ldc=string"
+            )
+    )
+    private void renderpulse$onAfterTranslucentBlocks(
+            DeltaTracker deltaTracker,
+            boolean renderBlockOutline,
+            Camera camera,
+            GameRenderer gameRenderer,
+            LightTexture lightTexture,
+            Matrix4f frustumMatrix,
+            Matrix4f projectionMatrix,
+            CallbackInfo ci
+    ) {
         BerMeshCacheManager.onRenderLevelStageTranslucent(camera, frustumMatrix, projectionMatrix);
     }
 }

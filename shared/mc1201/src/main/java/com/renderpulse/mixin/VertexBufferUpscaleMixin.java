@@ -58,6 +58,8 @@ public abstract class VertexBufferUpscaleMixin {
         if (WorldUpscaler.isMainWorldDrawActive()) {
             RenderTarget wt = WorldUpscaler.getActiveWorldTarget();
             if (wt != null
+                    && GlStateManager.Viewport.x() == 0
+                    && GlStateManager.Viewport.y() == 0
                     && GlStateManager.Viewport.width() == WorldUpscaler.getNativeWidth()
                     && GlStateManager.Viewport.height() == WorldUpscaler.getNativeHeight()) {
                 GlStateManager._viewport(0, 0, wt.viewWidth, wt.viewHeight);

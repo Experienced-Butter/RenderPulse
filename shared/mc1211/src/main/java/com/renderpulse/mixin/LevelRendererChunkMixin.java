@@ -56,30 +56,46 @@ public abstract class LevelRendererChunkMixin {
         BerCullingHelper.onFrameStart(Minecraft.getInstance());
         BerCullingHelper.setCurrentFrustum(this.cullingFrustum);
         BerMeshCacheManager.onFrameStart();
+        com.renderpulse.client.instancing.InstancedBerRenderer.onFrameStart();
         DenseEntityOptimizer.onFrameStart();
         RenderPulseProfiler.resetEntityTimingDepth();
         HiZOcclusionCuller.beginFrame(camera, frustumMatrix, projectionMatrix);
 
-        if (!renderpulse$deferredSections.isEmpty() && FrameBudgetTracker.isCachedMasterEnabled()
-                && !FrameBudgetTracker.hadClientTickThisFrame()) {
-            long nowMs = FrameBudgetTracker.getFrameNowMs();
-            long windowMs = FrameBudgetTracker.getCachedCoalesceWindowMs();
-            int budget = 4;
-            renderpulse$flushingDeferred = true;
-            try {
-                LongIterator it = renderpulse$deferredSections.iterator();
-                while (it.hasNext() && budget > 0) {
-                    long key = it.nextLong();
-                    long lastMs = renderpulse$lastSectionDirtyMs.get(key);
-                    if (nowMs - lastMs >= windowMs) {
+        if (!renderpulse$deferredSections.isEmpty()) {
+            if (!FrameBudgetTracker.isCachedMasterEnabled()) {
+                renderpulse$flushingDeferred = true;
+                try {
+                    LongIterator it = renderpulse$deferredSections.iterator();
+                    while (it.hasNext()) {
+                        long key = it.nextLong();
                         it.remove();
-                        renderpulse$lastSectionDirtyMs.put(key, nowMs);
                         this.setSectionDirty(SectionPos.x(key), SectionPos.y(key), SectionPos.z(key), false);
-                        budget--;
                     }
+                } finally {
+                    renderpulse$flushingDeferred = false;
                 }
-            } finally {
-                renderpulse$flushingDeferred = false;
+            } else {
+                long nowMs = FrameBudgetTracker.getFrameNowMs();
+                long windowMs = FrameBudgetTracker.getCachedCoalesceWindowMs();
+                boolean tickFrame = FrameBudgetTracker.hadClientTickThisFrame();
+                long thresholdMs = tickFrame ? Math.max(windowMs * 3L, 250L) : windowMs;
+                int budget = tickFrame ? 2 : 4;
+                renderpulse$flushingDeferred = true;
+                try {
+                    LongIterator it = renderpulse$deferredSections.iterator();
+                    while (it.hasNext() && budget > 0) {
+                        long key = it.nextLong();
+                        long lastMs = renderpulse$lastSectionDirtyMs.get(key);
+                        if (nowMs - lastMs >= thresholdMs) {
+                            it.remove();
+                            renderpulse$lastSectionDirtyMs.put(key, nowMs);
+                            this.setSectionDirty(SectionPos.x(key), SectionPos.y(key), SectionPos.z(key), false);
+                            budget--;
+                        }
+                    }
+                } finally {
+                    renderpulse$flushingDeferred = false;
+                }
             }
         }
     }
@@ -100,6 +116,10 @@ public abstract class LevelRendererChunkMixin {
         }
         if (!FrameBudgetTracker.isCachedMasterEnabled()
                 || !FrameBudgetTracker.isCachedCoalesceEnabled()) {
+            return;
+        }
+        if (com.renderpulse.client.ModCompatRules.isShipyardChunkCoords(x, z)
+                || com.renderpulse.client.SableCompat.isInPlotGrid(Minecraft.getInstance().level, x, z)) {
             return;
         }
         int windowMs = FrameBudgetTracker.getCachedCoalesceWindowMs();

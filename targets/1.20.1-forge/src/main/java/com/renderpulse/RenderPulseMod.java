@@ -1,7 +1,9 @@
 package com.renderpulse;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.renderpulse.client.BerCullingHelper;
 import com.renderpulse.client.LightColorCache;
+import com.renderpulse.client.RenderPulseBenchmark;
 import com.renderpulse.client.RenderPulseCommands;
 import com.renderpulse.client.RenderPulseHud;
 import com.renderpulse.client.RenderPulseScreen;
@@ -13,6 +15,7 @@ import com.renderpulse.client.particle.GpuParticleRenderer;
 import com.renderpulse.client.upscale.WorldUpscaler;
 import com.renderpulse.config.ForgeConfigBridge;
 import com.renderpulse.platform.RenderPulsePlatform;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraftforge.api.distmarker.Dist;
@@ -24,6 +27,7 @@ import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.client.event.RenderGuiOverlayEvent;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.client.gui.overlay.ForgeGui;
+import net.minecraftforge.client.gui.overlay.GuiOverlayManager;
 import net.minecraftforge.client.gui.overlay.NamedGuiOverlay;
 import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
 import net.minecraftforge.common.MinecraftForge;
@@ -48,7 +52,10 @@ import org.lwjgl.opengl.GL11;
 @Mod(RenderPulsePlatform.MOD_ID)
 public class RenderPulseMod {
 
+    private static final ResourceLocation YSM_EXTRA_PLAYER_ID =
+            new ResourceLocation("yes_steve_model", "ysm_extra_player");
     private static NamedGuiOverlay ysmExtraPlayerOverlay = null;
+    private static boolean ysmFallbackLookedUp = false;
 
     public RenderPulseMod() {
         ModLoadingContext.get().registerExtensionPoint(
@@ -84,6 +91,8 @@ public class RenderPulseMod {
         modBus.addListener((ModConfigEvent.Reloading e) -> {
             if (e.getConfig().getSpec() == ForgeConfigBridge.CLIENT_SPEC) {
                 ForgeConfigBridge.syncFromSpec();
+                BerCullingHelper.invalidateCache();
+                GpuHudCache.invalidate();
             }
         });
         modBus.addListener((RegisterKeyMappingsEvent e) -> {
@@ -97,17 +106,37 @@ public class RenderPulseMod {
 
         GpuHudCache.setYsmLiveHook((mc, gg, partialTick) -> {
             NamedGuiOverlay overlay = ysmExtraPlayerOverlay;
+            if (overlay == null && !ysmFallbackLookedUp) {
+                ysmFallbackLookedUp = true;
+                overlay = GuiOverlayManager.findOverlay(YSM_EXTRA_PLAYER_ID);
+                if (overlay != null) {
+                    ysmExtraPlayerOverlay = overlay;
+                }
+            }
             if (overlay == null || !(mc.gui instanceof ForgeGui forgeGui)) {
                 return;
             }
+            mc.getMainRenderTarget().bindWrite(true);
+            ShaderInstance activeShader = RenderSystem.getShader();
+            if (activeShader != null) {
+                activeShader.clear();
+            }
+            RenderSystem.disableScissor();
+            RenderSystem.colorMask(true, true, true, true);
             RenderSystem.depthMask(true);
+            RenderSystem.depthFunc(GL11.GL_LEQUAL);
             RenderSystem.clearDepth(1.0);
             RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, net.minecraft.client.Minecraft.ON_OSX);
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
             int sw = mc.getWindow().getGuiScaledWidth();
             int sh = mc.getWindow().getGuiScaledHeight();
-            forgeGui.setupOverlayRenderState(true, false);
-            overlay.overlay().render(forgeGui, gg, partialTick, sw, sh);
-            gg.flush();
+            try {
+                forgeGui.setupOverlayRenderState(true, false);
+                overlay.overlay().render(forgeGui, gg, partialTick, sw, sh);
+                gg.flush();
+            } finally {
+                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+            }
         });
 
         IEventBus bus = MinecraftForge.EVENT_BUS;
@@ -118,13 +147,12 @@ public class RenderPulseMod {
                 RenderPulseHud.onClientTickEnd();
             }
         });
-        bus.addListener((RenderGuiOverlayEvent.Pre e) -> {
+        bus.addListener(EventPriority.HIGHEST, (RenderGuiOverlayEvent.Pre e) -> {
             if (!GpuHudCache.isCapturing()) return;
             if (e.getOverlay() == VanillaGuiOverlay.VIGNETTE.type()) {
                 e.setCanceled(true);
-            } else {
-                ResourceLocation id = e.getOverlay().id();
-                if (id != null && "yes_steve_model".equals(id.getNamespace()) && "ysm_extra_player".equals(id.getPath())) {
+            } else if (YSM_EXTRA_PLAYER_ID.equals(e.getOverlay().id())) {
+                if (GpuHudCache.hasYsmLiveHook()) {
                     ysmExtraPlayerOverlay = e.getOverlay();
                     e.setCanceled(true);
                 }
@@ -151,13 +179,15 @@ public class RenderPulseMod {
                 HiZOcclusionCuller.onAfterBlockEntitiesStage();
             }
         });
-        bus.addListener(EventPriority.LOWEST, (RenderLevelStageEvent e) -> {
-            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
+        bus.addListener((RenderLevelStageEvent e) -> {
+            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
                 BerMeshCacheManager.onRenderLevelStageTranslucent(e.getCamera(), e.getPoseStack(), e.getProjectionMatrix());
             }
         });
         bus.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
             ysmExtraPlayerOverlay = null;
+            ysmFallbackLookedUp = false;
+            RenderPulseBenchmark.onLoggingOut();
             BerMeshCacheManager.onLoggingOut();
             InstancedBerRenderer.onLoggingOut();
             HiZOcclusionCuller.onLoggingOut();

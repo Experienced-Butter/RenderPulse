@@ -236,9 +236,17 @@ public final class CachedBerSection {
                 BufferBuilder.RenderedBuffer rb = sharedMergeBb.endOrDiscardIfEmpty();
                 if (rb != null) {
                     VertexBuffer vbo = new VertexBuffer(VertexBuffer.Usage.STATIC);
-                    vbo.bind();
-                    vbo.upload(rb);
-                    VertexBuffer.unbind();
+                    try {
+                        vbo.bind();
+                        vbo.upload(rb);
+                    } catch (Throwable uploadErr) {
+                        try {
+                            vbo.close();
+                        } catch (Throwable ignored) {}
+                        throw uploadErr;
+                    } finally {
+                        VertexBuffer.unbind();
+                    }
                     compiledVbos.put(rt, vbo);
                 }
             }

@@ -205,6 +205,151 @@ public final class RenderPulseConfigData {
         applyPreset(mode, true);
     }
 
+    public static void reconcilePresetAndMaster() {
+        if (!masterEnabled) {
+            activePreset = PresetMode.OFF;
+        } else if (activePreset == PresetMode.OFF) {
+            masterEnabled = false;
+        }
+    }
+
+    public static final class Snapshot {
+        final boolean masterEnabled;
+        final PresetMode activePreset;
+        final boolean showProfilerHud;
+        final boolean enableBerLodCulling;
+        final double nearFullDetailDistance;
+        final double pipeBerMaxDistance;
+        final double detailBerMaxDistance;
+        final double defaultBerMaxDistance;
+        final double globalBerMaxDistance;
+        final double minScreenSizePixels;
+        final boolean enableGlobalBerFrustumCulling;
+        final boolean enableBerMeshCache;
+        final boolean enableGpuInstancing;
+        final boolean enableGpuHudCache;
+        final int hudCacheRefreshHz;
+        final boolean enableGpuParticles;
+        final boolean enableGpuHiZOcclusion;
+        final boolean enableChunkHiZOcclusion;
+        final boolean enableLightColorCache;
+        final boolean enableShadowPassCulling;
+        final boolean enableShadowBerMeshCache;
+        final boolean keepNoModelBers;
+        final ProxyLodMode proxyLodMode;
+        final boolean enableChunkRebuildCoalescing;
+        final int chunkCoalesceWindowMs;
+        final boolean enableChunkUploadPacing;
+        final int maxChunkUploadsPerFrame;
+        final int maxChunkUploadKBPerFrame;
+        final boolean enableParticleThinning;
+        final double particleFullDistance;
+        final double particleMaxDistance;
+        final int particleMaxPerCell;
+        final boolean enableEntityLodCulling;
+        final boolean enableDenseEntityOptimization;
+        final int maxDropsPerCell;
+        final int maxMobsPerCell;
+        final double entityNearFullDistance;
+        final double itemEntityMaxDistance;
+        final double defaultEntityMaxDistance;
+        final UpscaleMode upscaleMode;
+        final double upscaleSharpness;
+
+        private Snapshot() {
+            this.masterEnabled = RenderPulseConfigData.masterEnabled;
+            this.activePreset = RenderPulseConfigData.activePreset;
+            this.showProfilerHud = RenderPulseConfigData.showProfilerHud;
+            this.enableBerLodCulling = RenderPulseConfigData.enableBerLodCulling;
+            this.nearFullDetailDistance = RenderPulseConfigData.nearFullDetailDistance;
+            this.pipeBerMaxDistance = RenderPulseConfigData.pipeBerMaxDistance;
+            this.detailBerMaxDistance = RenderPulseConfigData.detailBerMaxDistance;
+            this.defaultBerMaxDistance = RenderPulseConfigData.defaultBerMaxDistance;
+            this.globalBerMaxDistance = RenderPulseConfigData.globalBerMaxDistance;
+            this.minScreenSizePixels = RenderPulseConfigData.minScreenSizePixels;
+            this.enableGlobalBerFrustumCulling = RenderPulseConfigData.enableGlobalBerFrustumCulling;
+            this.enableBerMeshCache = RenderPulseConfigData.enableBerMeshCache;
+            this.enableGpuInstancing = RenderPulseConfigData.enableGpuInstancing;
+            this.enableGpuHudCache = RenderPulseConfigData.enableGpuHudCache;
+            this.hudCacheRefreshHz = RenderPulseConfigData.hudCacheRefreshHz;
+            this.enableGpuParticles = RenderPulseConfigData.enableGpuParticles;
+            this.enableGpuHiZOcclusion = RenderPulseConfigData.enableGpuHiZOcclusion;
+            this.enableChunkHiZOcclusion = RenderPulseConfigData.enableChunkHiZOcclusion;
+            this.enableLightColorCache = RenderPulseConfigData.enableLightColorCache;
+            this.enableShadowPassCulling = RenderPulseConfigData.enableShadowPassCulling;
+            this.enableShadowBerMeshCache = RenderPulseConfigData.enableShadowBerMeshCache;
+            this.keepNoModelBers = RenderPulseConfigData.keepNoModelBers;
+            this.proxyLodMode = RenderPulseConfigData.proxyLodMode;
+            this.enableChunkRebuildCoalescing = RenderPulseConfigData.enableChunkRebuildCoalescing;
+            this.chunkCoalesceWindowMs = RenderPulseConfigData.chunkCoalesceWindowMs;
+            this.enableChunkUploadPacing = RenderPulseConfigData.enableChunkUploadPacing;
+            this.maxChunkUploadsPerFrame = RenderPulseConfigData.maxChunkUploadsPerFrame;
+            this.maxChunkUploadKBPerFrame = RenderPulseConfigData.maxChunkUploadKBPerFrame;
+            this.enableParticleThinning = RenderPulseConfigData.enableParticleThinning;
+            this.particleFullDistance = RenderPulseConfigData.particleFullDistance;
+            this.particleMaxDistance = RenderPulseConfigData.particleMaxDistance;
+            this.particleMaxPerCell = RenderPulseConfigData.particleMaxPerCell;
+            this.enableEntityLodCulling = RenderPulseConfigData.enableEntityLodCulling;
+            this.enableDenseEntityOptimization = RenderPulseConfigData.enableDenseEntityOptimization;
+            this.maxDropsPerCell = RenderPulseConfigData.maxDropsPerCell;
+            this.maxMobsPerCell = RenderPulseConfigData.maxMobsPerCell;
+            this.entityNearFullDistance = RenderPulseConfigData.entityNearFullDistance;
+            this.itemEntityMaxDistance = RenderPulseConfigData.itemEntityMaxDistance;
+            this.defaultEntityMaxDistance = RenderPulseConfigData.defaultEntityMaxDistance;
+            this.upscaleMode = RenderPulseConfigData.upscaleMode;
+            this.upscaleSharpness = RenderPulseConfigData.upscaleSharpness;
+        }
+    }
+
+    public static Snapshot captureSnapshot() {
+        return new Snapshot();
+    }
+
+    public static void restoreSnapshot(Snapshot s) {
+        if (s == null) return;
+        masterEnabled = s.masterEnabled;
+        activePreset = s.activePreset;
+        showProfilerHud = s.showProfilerHud;
+        enableBerLodCulling = s.enableBerLodCulling;
+        nearFullDetailDistance = s.nearFullDetailDistance;
+        pipeBerMaxDistance = s.pipeBerMaxDistance;
+        detailBerMaxDistance = s.detailBerMaxDistance;
+        defaultBerMaxDistance = s.defaultBerMaxDistance;
+        globalBerMaxDistance = s.globalBerMaxDistance;
+        minScreenSizePixels = s.minScreenSizePixels;
+        enableGlobalBerFrustumCulling = s.enableGlobalBerFrustumCulling;
+        enableBerMeshCache = s.enableBerMeshCache;
+        enableGpuInstancing = s.enableGpuInstancing;
+        enableGpuHudCache = s.enableGpuHudCache;
+        hudCacheRefreshHz = s.hudCacheRefreshHz;
+        enableGpuParticles = s.enableGpuParticles;
+        enableGpuHiZOcclusion = s.enableGpuHiZOcclusion;
+        enableChunkHiZOcclusion = s.enableChunkHiZOcclusion;
+        enableLightColorCache = s.enableLightColorCache;
+        enableShadowPassCulling = s.enableShadowPassCulling;
+        enableShadowBerMeshCache = s.enableShadowBerMeshCache;
+        keepNoModelBers = s.keepNoModelBers;
+        proxyLodMode = s.proxyLodMode;
+        enableChunkRebuildCoalescing = s.enableChunkRebuildCoalescing;
+        chunkCoalesceWindowMs = s.chunkCoalesceWindowMs;
+        enableChunkUploadPacing = s.enableChunkUploadPacing;
+        maxChunkUploadsPerFrame = s.maxChunkUploadsPerFrame;
+        maxChunkUploadKBPerFrame = s.maxChunkUploadKBPerFrame;
+        enableParticleThinning = s.enableParticleThinning;
+        particleFullDistance = s.particleFullDistance;
+        particleMaxDistance = s.particleMaxDistance;
+        particleMaxPerCell = s.particleMaxPerCell;
+        enableEntityLodCulling = s.enableEntityLodCulling;
+        enableDenseEntityOptimization = s.enableDenseEntityOptimization;
+        maxDropsPerCell = s.maxDropsPerCell;
+        maxMobsPerCell = s.maxMobsPerCell;
+        entityNearFullDistance = s.entityNearFullDistance;
+        itemEntityMaxDistance = s.itemEntityMaxDistance;
+        defaultEntityMaxDistance = s.defaultEntityMaxDistance;
+        upscaleMode = s.upscaleMode;
+        upscaleSharpness = s.upscaleSharpness;
+    }
+
     public static void applyPreset(PresetMode mode, boolean saveToDisk) {
         activePreset = mode;
         switch (mode) {

@@ -39,8 +39,11 @@ public abstract class SodiumChunkMixin {
     @Shadow
     public abstract void scheduleRebuild(int x, int y, int z, boolean important);
 
-    @Shadow
-    private ConcurrentLinkedDeque<?> buildResults;
+    @Unique
+    private static volatile boolean renderpulse$buildResultsChecked = false;
+
+    @Unique
+    private static volatile MethodHandle renderpulse$buildResultsGetter = null;
 
     @Unique
     private final Long2LongOpenHashMap renderpulse$lastRebuildMs = new Long2LongOpenHashMap();
@@ -112,8 +115,29 @@ public abstract class SodiumChunkMixin {
         if (!RenderPulseConfigData.masterEnabled || !RenderPulseConfigData.enableChunkUploadPacing) {
             return;
         }
-        ConcurrentLinkedDeque<?> queue = this.buildResults;
-        if (queue == null || queue.isEmpty()) {
+        if (!renderpulse$buildResultsChecked) {
+            renderpulse$buildResultsChecked = true;
+            try {
+                Field f = this.getClass().getDeclaredField("buildResults");
+                f.setAccessible(true);
+                renderpulse$buildResultsGetter = MethodHandles.lookup().unreflectGetter(f);
+            } catch (Throwable t) {
+                renderpulse$pacingFailed = true;
+                return;
+            }
+        }
+        MethodHandle brGetter = renderpulse$buildResultsGetter;
+        if (brGetter == null) {
+            return;
+        }
+        Object rawQueue;
+        try {
+            rawQueue = brGetter.invoke(this);
+        } catch (Throwable t) {
+            renderpulse$pacingFailed = true;
+            return;
+        }
+        if (!(rawQueue instanceof ConcurrentLinkedDeque<?> queue) || queue.isEmpty()) {
             return;
         }
 
@@ -230,22 +254,35 @@ public abstract class SodiumChunkMixin {
 
     @Inject(method = "updateChunks(Z)V", at = @At("HEAD"), require = 0)
     private void renderpulse$onUpdateChunksHead(boolean updateImmediately, CallbackInfo ci) {
-        if (renderpulse$deferred.isEmpty() || !FrameBudgetTracker.isCachedMasterEnabled()) {
+        if (renderpulse$deferred.isEmpty()) {
             return;
         }
-        if (FrameBudgetTracker.isHeavyFrame() || FrameBudgetTracker.hadClientTickThisFrame()) {
+        if (!FrameBudgetTracker.isCachedMasterEnabled()) {
+            renderpulse$flushing = true;
+            try {
+                LongIterator it = renderpulse$deferred.iterator();
+                while (it.hasNext()) {
+                    long key = it.nextLong();
+                    it.remove();
+                    this.scheduleRebuild(SectionPos.x(key), SectionPos.y(key), SectionPos.z(key), false);
+                }
+            } finally {
+                renderpulse$flushing = false;
+            }
             return;
         }
         long nowMs = FrameBudgetTracker.getFrameNowMs();
         long windowMs = FrameBudgetTracker.getCachedCoalesceWindowMs();
-        int budget = 2;
+        boolean constrained = FrameBudgetTracker.isHeavyFrame() || FrameBudgetTracker.hadClientTickThisFrame();
+        long thresholdMs = constrained ? Math.max(windowMs * 3L, 250L) : windowMs;
+        int budget = constrained ? 1 : 2;
         renderpulse$flushing = true;
         try {
             LongIterator it = renderpulse$deferred.iterator();
             while (it.hasNext() && budget > 0) {
                 long key = it.nextLong();
                 long lastMs = renderpulse$lastRebuildMs.get(key);
-                if (nowMs - lastMs >= windowMs) {
+                if (nowMs - lastMs >= thresholdMs) {
                     it.remove();
                     renderpulse$lastRebuildMs.put(key, nowMs);
                     this.scheduleRebuild(SectionPos.x(key), SectionPos.y(key), SectionPos.z(key), false);
@@ -265,6 +302,10 @@ public abstract class SodiumChunkMixin {
         }
         if (!FrameBudgetTracker.isCachedMasterEnabled()
                 || !FrameBudgetTracker.isCachedCoalesceEnabled()) {
+            return;
+        }
+        if (com.renderpulse.client.ModCompatRules.isShipyardChunkCoords(x, z)
+                || com.renderpulse.client.SableCompat.isInPlotGrid(net.minecraft.client.Minecraft.getInstance().level, x, z)) {
             return;
         }
         int windowMs = FrameBudgetTracker.getCachedCoalesceWindowMs();

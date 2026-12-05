@@ -54,7 +54,7 @@ public abstract class OculusShadowRendererMixin {
     }
 
     @Inject(
-            method = "renderBlockEntities(Lnet/minecraft/client/renderer/RenderBuffers;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/Camera;DDDFZZ)I",
+            method = "renderBlockEntities",
             at = @At("HEAD"),
             require = 0
     )
@@ -75,7 +75,7 @@ public abstract class OculusShadowRendererMixin {
     }
 
     @Inject(
-            method = "renderBlockEntities(Lnet/minecraft/client/renderer/RenderBuffers;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/Camera;DDDFZZ)I",
+            method = "renderBlockEntities",
             at = @At("RETURN"),
             require = 0
     )

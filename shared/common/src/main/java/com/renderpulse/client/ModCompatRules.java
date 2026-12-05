@@ -12,11 +12,29 @@ public final class ModCompatRules {
     private static final String[] BUILTIN_NEVER_CULL_PREFIXES = {
             "create:belt",
             "create:contraption",
+            "create:track",
+            "create:fluid_tank",
+            "create:flap_display",
+            "create:mechanical_arm",
+            "create:mechanical_piston",
+            "create:sticky_mechanical_piston",
             "create:rope_pulley",
             "create:hose_pulley",
             "create:elevator_pulley",
             "create:gantry_carriage",
+            "create:gantry_shaft",
             "create:chain_conveyor",
+            "create:windmill_bearing",
+            "create:mechanical_bearing",
+            "create:clockwork_bearing",
+            "create:steam_engine",
+            "create:water_wheel",
+            "create:large_water_wheel",
+            "create:flywheel",
+            "create:crushing_wheel",
+            "create:sliding_door",
+            "railways:",
+            "createbigcannons:",
             "aeronautics:",
             "create_aeronautics:",
             "aeronautics_bundled:",
@@ -90,7 +108,7 @@ public final class ModCompatRules {
 
     private static final String[] DYNAMIC_RENDERER_PKG_PREFIXES = {
             "com.simibubi.create.",
-            "net.createmod.catnip.",
+            "net.createmod.",
             "com.jozufozu.flywheel.",
             "dev.engine_room.flywheel.",
             "dev.eriksonn.aeronautics.",
@@ -167,6 +185,30 @@ public final class ModCompatRules {
                 if (matchesDynamicInterface(iface)) {
                     return true;
                 }
+            }
+            cls = cls.getSuperclass();
+        }
+        return false;
+    }
+
+    public static boolean isDynamicEcosystemEntity(String typeId, Class<?> entityClass) {
+        if (typeId != null && !typeId.isEmpty()) {
+            for (String p : DYNAMIC_ECOSYSTEM_ID_PREFIXES) {
+                if (typeId.equals(p) || typeId.startsWith(p)) {
+                    return true;
+                }
+            }
+        }
+        Class<?> cls = entityClass;
+        while (cls != null && cls != Object.class) {
+            String n = cls.getName();
+            if (n.startsWith("com.simibubi.create.")
+                    || n.startsWith("net.createmod.")
+                    || n.startsWith("dev.eriksonn.aeronautics.")
+                    || n.startsWith("dev.simulated_team.simulated.")
+                    || n.startsWith("dev.ryanhcode.")
+                    || n.startsWith("org.valkyrienskies.")) {
+                return true;
             }
             cls = cls.getSuperclass();
         }

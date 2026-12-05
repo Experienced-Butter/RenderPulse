@@ -120,13 +120,20 @@ public final class CaptureBufferSource implements MultiBufferSource {
         final VertexFormat.Mode mode;
         private final List<float[]> vertices = new ArrayList<>(256);
         private float x, y, z, r = 1f, g = 1f, b = 1f, a = 1f, u, v, nx = 0f, ny = 1f, nz = 0f;
+        private boolean hasDefaultColor = false;
+        private boolean colorSet = false;
+        private float defR = 1f, defG = 1f, defB = 1f, defA = 1f;
 
         VertexCollector(VertexFormat.Mode mode) {
             this.mode = mode;
         }
 
         @Override public VertexConsumer vertex(double x, double y, double z) { this.x = (float) x; this.y = (float) y; this.z = (float) z; return this; }
-        @Override public VertexConsumer color(int r, int g, int b, int a) { this.r = r / 255f; this.g = g / 255f; this.b = b / 255f; this.a = a / 255f; return this; }
+        @Override public VertexConsumer color(int r, int g, int b, int a) {
+            this.r = r / 255f; this.g = g / 255f; this.b = b / 255f; this.a = a / 255f;
+            this.colorSet = true;
+            return this;
+        }
         @Override public VertexConsumer uv(float u, float v) { this.u = u; this.v = v; return this; }
         @Override public VertexConsumer overlayCoords(int u, int v) { return this; }
         @Override public VertexConsumer uv2(int u, int v) { return this; }
@@ -134,12 +141,30 @@ public final class CaptureBufferSource implements MultiBufferSource {
 
         @Override
         public void endVertex() {
-            vertices.add(new float[]{x, y, z, r, g, b, a, u, v, nx, ny, nz});
-            r = g = b = a = 1f; nx = 0f; ny = 1f; nz = 0f;
+            float vr = colorSet ? r : (hasDefaultColor ? defR : 1f);
+            float vg = colorSet ? g : (hasDefaultColor ? defG : 1f);
+            float vb = colorSet ? b : (hasDefaultColor ? defB : 1f);
+            float va = colorSet ? a : (hasDefaultColor ? defA : 1f);
+            vertices.add(new float[]{x, y, z, vr, vg, vb, va, u, v, nx, ny, nz});
+            r = g = b = a = 1f;
+            colorSet = false;
+            nx = 0f; ny = 1f; nz = 0f;
         }
 
-        @Override public void defaultColor(int r, int g, int b, int a) {}
-        @Override public void unsetDefaultColor() {}
+        @Override
+        public void defaultColor(int r, int g, int b, int a) {
+            this.hasDefaultColor = true;
+            this.defR = r / 255f;
+            this.defG = g / 255f;
+            this.defB = b / 255f;
+            this.defA = a / 255f;
+        }
+
+        @Override
+        public void unsetDefaultColor() {
+            this.hasDefaultColor = false;
+            this.defR = this.defG = this.defB = this.defA = 1f;
+        }
 
         float[] toTriangleArray() {
             if (mode == VertexFormat.Mode.TRIANGLES) {

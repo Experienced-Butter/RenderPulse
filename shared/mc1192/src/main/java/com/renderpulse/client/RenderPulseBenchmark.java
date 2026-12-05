@@ -40,7 +40,7 @@ public final class RenderPulseBenchmark {
     private static int phaseIndex = 0;
     private static long phaseStartNs = 0L;
     private static long lastFrameNs = 0L;
-    private static RenderPulseConfigData.PresetMode previousPreset = RenderPulseConfigData.PresetMode.BALANCED;
+    private static RenderPulseConfigData.Snapshot previousSnapshot = null;
 
     private static final RenderPulseConfigData.PresetMode[] PHASES = {
             RenderPulseConfigData.PresetMode.OFF,
@@ -61,18 +61,32 @@ public final class RenderPulseBenchmark {
         return running;
     }
 
+    public static void onLoggingOut() {
+        if (!running) return;
+        running = false;
+        RenderPulseProfiler.setBenchmarkRunning(false);
+        RenderPulseConfigData.restoreSnapshot(previousSnapshot);
+        previousSnapshot = null;
+        frameTimesMs.clear();
+        phaseResults.clear();
+        BerCullingHelper.invalidateCache();
+        GpuHudCache.invalidate();
+        HiZOcclusionCuller.invalidateDepthCache();
+    }
+
     public static void start(int secondsPerPhase) {
         if (running) {
             sendChat("§cBenchmark is already running!");
             return;
         }
         phaseDurationSec = Math.max(3, Math.min(30, secondsPerPhase));
-        previousPreset = RenderPulseConfigData.activePreset;
+        previousSnapshot = RenderPulseConfigData.captureSnapshot();
 
         phaseResults.clear();
         frameTimesMs.clear();
         phaseIndex = 0;
         running = true;
+        RenderPulseProfiler.setBenchmarkRunning(true);
 
         applyPhase(PHASES[0]);
         sendChat(String.format(Locale.ROOT,
@@ -86,6 +100,8 @@ public final class RenderPulseBenchmark {
     private static void applyPhase(RenderPulseConfigData.PresetMode mode) {
         RenderPulseConfigData.applyPreset(mode, false);
         BerCullingHelper.invalidateCache();
+        GpuHudCache.invalidate();
+        HiZOcclusionCuller.invalidateDepthCache();
         if (mode == RenderPulseConfigData.PresetMode.OFF) {
             BerMeshCacheManager.invalidateAll();
         }
@@ -208,8 +224,15 @@ public final class RenderPulseBenchmark {
 
     private static void finishAll() {
         running = false;
-        RenderPulseConfigData.applyPreset(previousPreset, false);
+        RenderPulseProfiler.setBenchmarkRunning(false);
+        RenderPulseConfigData.restoreSnapshot(previousSnapshot);
+        previousSnapshot = null;
         BerCullingHelper.invalidateCache();
+        GpuHudCache.invalidate();
+        HiZOcclusionCuller.invalidateDepthCache();
+        if (!RenderPulseConfigData.masterEnabled || !RenderPulseConfigData.enableBerMeshCache) {
+            BerMeshCacheManager.invalidateAll();
+        }
 
         Minecraft mc = Minecraft.getInstance();
         Map<String, Object> report = new LinkedHashMap<>();

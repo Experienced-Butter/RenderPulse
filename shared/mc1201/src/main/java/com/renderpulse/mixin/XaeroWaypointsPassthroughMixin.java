@@ -18,15 +18,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class XaeroWaypointsPassthroughMixin {
 
     @Inject(
-            method = "handleRenderGameOverlayEventPre(Lnet/minecraft/client/gui/GuiGraphics;F)V",
+            method = "handleRenderGameOverlayEventPre",
             at = @At("HEAD"),
             cancellable = true,
             require = 0
     )
     private void renderpulse$onXaeroWaypointsOverlayPre(GuiGraphics guiGraphics, float partialTicks, CallbackInfo ci) {
         if (GpuHudCache.isCapturing() && !GpuHudCache.isRenderingXaeroWaypointsLive()) {
-            GpuHudCache.registerXaeroWaypointsHost(this);
-            ci.cancel();
+            if (GpuHudCache.registerXaeroWaypointsHost(this)) {
+                ci.cancel();
+            }
         }
     }
 }

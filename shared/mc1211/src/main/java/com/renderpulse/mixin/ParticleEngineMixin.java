@@ -49,6 +49,12 @@ public abstract class ParticleEngineMixin {
                 || !RenderPulseConfigData.enableParticleThinning) {
             return;
         }
+        int bx = (int) Math.floor(x);
+        int bz = (int) Math.floor(z);
+        if (com.renderpulse.client.ModCompatRules.isShipyardBlockCoords(bx, bz)
+                || com.renderpulse.client.SableCompat.isInPlotGrid(Minecraft.getInstance().level, bx >> 4, bz >> 4)) {
+            return;
+        }
 
         Camera cam = Minecraft.getInstance().gameRenderer.getMainCamera();
         if (cam == null) return;

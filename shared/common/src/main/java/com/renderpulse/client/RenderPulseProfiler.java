@@ -1,5 +1,6 @@
 package com.renderpulse.client;
 
+import com.renderpulse.config.RenderPulseConfigData;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -60,8 +61,24 @@ public final class RenderPulseProfiler {
 
     private static final long[] ENT_START_NS = new long[16];
     private static int entDepth = 0;
+    private static volatile boolean benchmarkRunning = false;
+    private static volatile long diagSamplingUntilNs = 0L;
 
     private RenderPulseProfiler() {}
+
+    public static void setBenchmarkRunning(boolean running) {
+        benchmarkRunning = running;
+    }
+
+    public static void triggerDiagSampling(long durationMs) {
+        diagSamplingUntilNs = System.nanoTime() + durationMs * 1_000_000L;
+    }
+
+    public static boolean isProfilingActive() {
+        return RenderPulseConfigData.showProfilerHud
+                || benchmarkRunning
+                || System.nanoTime() < diagSamplingUntilNs;
+    }
 
     public static void setFrameEndHook(Runnable hook) {
         frameEndHook = hook != null ? hook : () -> {};

@@ -1,7 +1,9 @@
 package com.renderpulse;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.renderpulse.client.BerCullingHelper;
 import com.renderpulse.client.LightColorCache;
+import com.renderpulse.client.RenderPulseBenchmark;
 import com.renderpulse.client.RenderPulseCommands;
 import com.renderpulse.client.RenderPulseHud;
 import com.renderpulse.client.RenderPulseScreen;
@@ -16,6 +18,7 @@ import com.renderpulse.platform.RenderPulsePlatform;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.LayeredDraw;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
@@ -46,7 +49,6 @@ import org.lwjgl.opengl.GL11;
 public class RenderPulseMod {
 
     private static LayeredDraw.Layer ysmExtraPlayerLayer = null;
-    private static DeltaTracker ysmLastDeltaTracker = null;
 
     public RenderPulseMod(IEventBus modBus, ModContainer container) {
         RenderPulsePlatform.init(
@@ -71,6 +73,8 @@ public class RenderPulseMod {
         modBus.addListener((ModConfigEvent.Reloading e) -> {
             if (e.getConfig().getSpec() == NeoForgeConfigBridge.CLIENT_SPEC) {
                 NeoForgeConfigBridge.syncFromSpec();
+                BerCullingHelper.invalidateCache();
+                GpuHudCache.invalidate();
             }
         });
         modBus.addListener((RegisterKeyMappingsEvent e) -> {
@@ -84,29 +88,45 @@ public class RenderPulseMod {
 
         GpuHudCache.setYsmLiveHook((mc, gg, partialTick) -> {
             LayeredDraw.Layer layer = ysmExtraPlayerLayer;
-            DeltaTracker tracker = ysmLastDeltaTracker;
-            if (layer == null || tracker == null) {
+            if (layer == null) {
                 return;
             }
+            DeltaTracker tracker = mc.getTimer();
+            mc.getMainRenderTarget().bindWrite(true);
+            ShaderInstance activeShader = RenderSystem.getShader();
+            if (activeShader != null) {
+                activeShader.clear();
+            }
+            RenderSystem.disableScissor();
+            RenderSystem.colorMask(true, true, true, true);
             RenderSystem.depthMask(true);
+            RenderSystem.depthFunc(GL11.GL_LEQUAL);
             RenderSystem.clearDepth(1.0);
             RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
-            layer.render(gg, tracker);
-            gg.flush();
+            RenderSystem.enableBlend();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+            try {
+                layer.render(gg, tracker);
+                gg.flush();
+            } finally {
+                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+            }
         });
 
         IEventBus bus = NeoForge.EVENT_BUS;
         bus.addListener((ClientTickEvent.Pre e) -> RenderPulseHud.onClientTickStart());
         bus.addListener((ClientTickEvent.Post e) -> RenderPulseHud.onClientTickEnd());
 
-        bus.addListener((RenderGuiLayerEvent.Pre e) -> {
+        bus.addListener(EventPriority.HIGHEST, (RenderGuiLayerEvent.Pre e) -> {
             if (!GpuHudCache.isCapturing()) return;
             ResourceLocation name = e.getName();
             if ("yes_steve_model".equals(name.getNamespace())
                     && "ysm_extra_player".equals(name.getPath())) {
-                ysmExtraPlayerLayer = e.getLayer();
-                ysmLastDeltaTracker = e.getPartialTick();
-                e.setCanceled(true);
+                if (GpuHudCache.hasYsmLiveHook()) {
+                    ysmExtraPlayerLayer = e.getLayer();
+                    e.setCanceled(true);
+                }
             }
         });
 
@@ -130,8 +150,8 @@ public class RenderPulseMod {
                 HiZOcclusionCuller.onAfterBlockEntitiesStage();
             }
         });
-        bus.addListener(EventPriority.LOWEST, (RenderLevelStageEvent e) -> {
-            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
+        bus.addListener((RenderLevelStageEvent e) -> {
+            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
                 BerMeshCacheManager.onRenderLevelStageTranslucent(
                         e.getCamera(), e.getModelViewMatrix(), e.getProjectionMatrix());
             }
@@ -139,7 +159,7 @@ public class RenderPulseMod {
 
         bus.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
             ysmExtraPlayerLayer = null;
-            ysmLastDeltaTracker = null;
+            RenderPulseBenchmark.onLoggingOut();
             BerMeshCacheManager.onLoggingOut();
             InstancedBerRenderer.onLoggingOut();
             HiZOcclusionCuller.onLoggingOut();

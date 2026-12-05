@@ -1,5 +1,44 @@
 # Changelog
 
+## [3.0.5] - 2026-12-05
+
+### Deep Full-Codebase Audit Release (28 Fixes Across All 7 Targets: 9 P0 + 11 P1 + 8 P2)
+
+#### Critical Correctness, Cross-Loader & Shader Fixes (P0)
+- **Fixed AMD FSR 1.0 RCAS Contrast Math (`WorldUpscalerShaders`)**: Fixed missing `4.0 * mn4` factor in the lower contrast bound (`min(4.0 * mn4, ...)`) so dark details no longer over-sharpen or ring at 85%/75%/67% scale.
+- **Fixed Persistent Ring Buffer Non-Persistent Fallback (`PersistentRingBuffer`, `InstancedBerRenderer`, `GpuParticleRenderer`)**: Added `getLastWriteBufferId()` and bound the actual written VBO in both instanced BER and GPU particle draws so OpenGL <4.4 / ARB-less GPUs no longer draw an empty buffer.
+- **Fixed Fabric Intermediary Compatibility Across Subsystems**:
+  - Updated `SableCompat` to match compiled `Level.class` / `BlockEntity.class` / `Entity.class` (remapped automatically by Loom to Intermediary `class_1937` / `class_2586` / `class_1297`), fixing Create: Aeronautics + Sable airship bypass on Fabric.
+  - Updated `OculusShadowRendererMixin` (`1.20.1-fabric` / `1.21.1-fabric`) and `XaeroWaypointsPassthroughMixin` (all 7 targets) to use descriptor-free method targets (`renderBlockEntities`, `handleRenderGameOverlayEventPre`) so Iris shadow VBO reuse and Xaero waypoint passthrough activate cleanly on Fabric as well as Forge/NeoForge.
+  - Unified Fabric translucent cached BER injection (`FabricLevelStageMixin`) to `@At(value = "INVOKE_STRING", target = "Lnet/minecraft/util/profiling/ProfilerFiller;popPush(Ljava/lang/String;)V", args = "ldc=string")` and Forge/NeoForge targets to `AFTER_TRANSLUCENT_BLOCKS` so translucent BERs render inside Iris/Oculus's translucent pass across all 7 targets.
+- **Fixed Hi-Z 2.0 Pipeline Race & Stale Occlusion (`HiZOcclusionCuller`, `WorldUpscaler`)**:
+  - Switched Hi-Z SSBO readback to non-stalling dual-slot fence polling (preventing full GPU pipeline stalls on fast cameras) and decoupled motion-guard thresholds from the last harvested camera pose.
+  - Added live `GL_TEXTURE_COMPARE_MODE` probing, per-frame active FBO + Iris depth version (`WorldUpscaler.getIrisDepthVersion`) + `glIsTexture` validation, indexed SSBO range save/restore (`glGetInteger64i` + `glBindBufferRange`), and immediate visibility reset on OFF toggle / cache invalidation.
+- **Fixed `EmbeddiumChunkMixin` / `SodiumChunkMixin` & `1.21.1-forge` HUD Mixin Safety**:
+  - Replaced rigid `@Shadow buildResults` on `mc1201`/`mc1211` with safe reflection `MethodHandle` lookup + automatic fallback, preventing crashes on newer Sodium/Embeddium forks.
+  - Changed `1.21.1-forge` `ForgeHudOverlayMixin` from `@At("RETURN")` to `@At("TAIL")` so `GpuHudCache.endHudPass()` is never invoked mid-method on early returns.
+- **Fixed `GpuHudCache` Missing GL Hygiene on MC 1.20.1 / 1.21.1 & Chat/Tab Staleness**:
+  - Synced all `1.19.2` GL state guards (`ShaderInstance.clear()`, live `GL_FRAMEBUFFER_SRGB` query, `GL_FUNC_ADD` blend equation, scissor disable, Xaero live GL sanitization) into `mc1201` and `mc1211`.
+  - Added `ChatComponentAccessor` across all 7 targets so new chat lines and Tab player-list (`keyPlayerList.isDown()`) immediately invalidate the cached HUD frame.
+
+#### Create, Aeronautics, GPU Instancing, Particles & GL State Fixes (P1)
+- **Broadened Create Ecosystem & Subworld Protection (`ModCompatRules`, `BerCullingHelper`, `EntityRenderDispatcherMixin`, `DenseEntityOptimizer`, `ParticleEngineMixin`)**:
+  - Added `com.simibubi.create.`, `net.createmod.`, `createbigcannons:`, `vs_clockwork:`, and `SableCompat.hasPlotGridCheck()` guards across BER culling, entity culling, chunk coalescing, and particle thinning; protected Create contraptions, airships, and named/tamed/leashed/boss entities.
+  - Hardened `DenseEntityOptimizer` cell indexing with `Math.floorDiv` and per-frame cell budget cleanup.
+- **Hardened `InstancedBerRenderer` & `GpuParticleRenderer`**:
+  - Added `onFrameStart()` resets, Minecraft fog uniform synchronization (`uFogStart`, `uFogEnd`, `uFogColor`, `uFogShape`), zero-normal protection, `LidBlockEntity` / non-main-world BER guards, translucent particle `0.1f` alpha cutoff matching vanilla, `1.21.1` `SingleQuadParticle.FacingCameraMode.LOOKAT_XYZ` guard, full GL program/texture/cull/light-layer save/restore, and OpenGL 3.3 capability checks + handle cleanup on error.
+- **Hardened `BerMeshCacheManager`, `BerCaptureSource`, `CachedBerSection`, `CaptureBufferSource` & `ShadowBerCacheBridge`**:
+  - Added `defaultColor`/`unsetDefaultColor` support in `CaptureBufferSource` (`mc1192`/`mc1201`), rotating validation cursor + empty-section `destroy()` + exception isolation around `rebuildIfDirty()`, full FBO/viewport/cull restoration, and shadow-pass cleanup.
+- **Hardened `WorldUpscaler`, `RenderTargetViewportMixin` & `VertexBufferUpscaleMixin`**:
+  - Added `RenderSystem.disableScissor()` before clear in `beginWorldPass()`, live `GL_FRAMEBUFFER_SRGB` preservation in `endWorldPass()`, `mainTarget.bindWrite(true)` restoration on shader failure or deactivation, and strict `(x == 0 && y == 0)` viewport guards so custom sub-viewports are never overwritten.
+
+#### UX, Benchmark, Diagnostics, Config & Packaging Polish (P2)
+- **Atomic Benchmark Snapshot & Disconnect Safety (`RenderPulseBenchmark`, `RenderPulseConfigData`)**: Captured and restored every tunable field via `RenderPulseConfigData.Snapshot`, wired `RenderPulseBenchmark.onLoggingOut()` across all 7 targets, and disabled the GUI Benchmark button outside a world.
+- **Reliable `/renderpulse diag` & Cache Invalidation (`RenderPulseDiagnostics`, `RenderPulseProfiler`, `RenderPulseCommands`, `RenderPulseFabricCommands`, `RenderPulseScreen`, `RenderPulseHud`)**:
+  - Enabled 2-second on-demand diagnostic sampling (`triggerDiagSampling`) so `/renderpulse diag` no longer prints false-positive `<1ms` verdicts when profiler HUD is hidden.
+  - Added `mc.options.hideGui` check in `RenderPulseHud`, `reconcilePresetAndMaster()` in all 5 Forge/NeoForge config bridges, full cache invalidation (`GpuHudCache`, `HiZOcclusionCuller`, `BerMeshCacheManager`) on `/renderpulse hud` / `preset` / `upscale` and `ModConfigEvent.Reloading`, and `LightColorCache` hash-collision guard.
+- **Tightened Version Metadata & Complete `LICENSE` Packaging (All 7 Targets)**: Narrowed MC version ranges to exact minor series (`[1.19.2,1.19.3)`, `[1.20.1,1.20.2)`, `[1.21.1,1.21.2)`, `"1.20.1"`, `"1.21.1"`) and bundled `LICENSE` into all 7 release JARs (including `1.20.1-forge`, `1.20.1-neoforge`, and `1.21.1-neoforge`).
+
 ## [3.0.4] - 2026-12-05
 
 ### 3D FSR 1.0 + Oculus / Iris Shaders & Offscreen Sky Mod Compatibility Fix (All 7 Targets)

@@ -109,10 +109,18 @@ public final class DenseEntityOptimizer {
         if (!cachedEnabled || entity == null || entity instanceof Player) {
             return false;
         }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || entity.level() != mc.level) {
+            return false;
+        }
+        if (ModCompatRules.isShipyardBlockCoords((int) Math.floor(entity.getX()), (int) Math.floor(entity.getZ()))
+                || SableCompat.isEntityInSubLevel(entity)) {
+            return false;
+        }
         if (entity instanceof ItemEntity || entity instanceof ExperienceOrb) {
             return true;
         }
-        Camera cam = Minecraft.getInstance().gameRenderer.getMainCamera();
+        Camera cam = mc.gameRenderer.getMainCamera();
         if (cam == null) {
             return false;
         }

@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.renderpulse.client.bercache.BerMeshCacheManager;
 import com.renderpulse.client.hiz.HiZOcclusionCuller;
+import com.renderpulse.client.hud.GpuHudCache;
 import com.renderpulse.config.RenderPulseConfigData;
 import com.renderpulse.config.RenderPulseConfigData.PresetMode;
 import com.renderpulse.config.RenderPulseConfigData.UpscaleMode;
@@ -38,6 +39,7 @@ public final class RenderPulseCommands {
                         .executes(ctx -> {
                             boolean next = !RenderPulseConfigData.showProfilerHud;
                             RenderPulseConfigData.showProfilerHud = next;
+                            GpuHudCache.invalidate();
                             RenderPulsePlatform.saveConfig();
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                     "§b[RenderPulse] §fProfiler HUD is now " + (next ? "§aON" : "§cOFF")), false);
@@ -105,12 +107,18 @@ public final class RenderPulseCommands {
     private static int applyPreset(CommandSourceStack source, PresetMode mode, String label) {
         RenderPulseConfigData.applyPreset(mode);
         BerCullingHelper.invalidateCache();
+        GpuHudCache.invalidate();
+        HiZOcclusionCuller.invalidateDepthCache();
+        if (mode == PresetMode.OFF) {
+            BerMeshCacheManager.invalidateAll();
+        }
         source.sendSuccess(() -> Component.literal("§b[RenderPulse] §fPreset switched to " + label), false);
         return 1;
     }
 
     private static int applyUpscale(CommandSourceStack source, UpscaleMode mode) {
         RenderPulseConfigData.upscaleMode = mode;
+        HiZOcclusionCuller.invalidateDepthCache();
         RenderPulsePlatform.saveConfig();
         source.sendSuccess(() -> Component.literal("§b[RenderPulse] §fFSR 1.0 Upscaler: §d" + mode.name()), false);
         return 1;

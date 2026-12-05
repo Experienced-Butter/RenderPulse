@@ -211,52 +211,65 @@ public final class CachedBerSection {
             this.cullBounds = new AABB(minX, minY, minZ, maxX, maxY, maxZ).inflate(0.5);
         }
 
-        for (Map.Entry<RenderType, List<BerCaptureSource.CapturedSlice>> e : grouped.entrySet()) {
-            RenderType rt = e.getKey();
-            List<BerCaptureSource.CapturedSlice> list = e.getValue();
-            if (list.isEmpty()) {
-                continue;
-            }
-            VertexFormat fmt = list.get(0).format() != null ? list.get(0).format() : rt.format();
-            VertexFormat.Mode mode = rt.mode();
-            int expectedStride = fmt.getVertexSize();
-
-            long totalBytes = 0L;
-            int totalVerts = 0;
-            for (int i = 0; i < list.size(); i++) {
-                BerCaptureSource.CapturedSlice s = list.get(i);
-                if (s.vertexSize() != expectedStride
-                        || (s.format() != null && s.format() != fmt)
-                        || s.vertexBytes().length != s.vertexCount() * expectedStride) {
-                    closeVbos();
-                    return RebuildStatus.FORMAT_MISMATCH;
+        try {
+            for (Map.Entry<RenderType, List<BerCaptureSource.CapturedSlice>> e : grouped.entrySet()) {
+                RenderType rt = e.getKey();
+                List<BerCaptureSource.CapturedSlice> list = e.getValue();
+                if (list.isEmpty()) {
+                    continue;
                 }
-                totalBytes += s.vertexBytes().length;
-                totalVerts += s.vertexCount();
-            }
-            if (totalBytes <= 0L || totalVerts <= 0 || totalBytes > Integer.MAX_VALUE) {
-                continue;
-            }
+                VertexFormat fmt = list.get(0).format() != null ? list.get(0).format() : rt.format();
+                VertexFormat.Mode mode = rt.mode();
+                int expectedStride = fmt.getVertexSize();
 
-            try (ByteBufferBuilder bbb = new ByteBufferBuilder((int) totalBytes)) {
-                long ptr = bbb.reserve((int) totalBytes);
-                ByteBuffer dst = MemoryUtil.memByteBuffer(ptr, (int) totalBytes);
+                long totalBytes = 0L;
+                int totalVerts = 0;
                 for (int i = 0; i < list.size(); i++) {
-                    dst.put(list.get(i).vertexBytes());
+                    BerCaptureSource.CapturedSlice s = list.get(i);
+                    if (s.vertexSize() != expectedStride
+                            || (s.format() != null && s.format() != fmt)
+                            || s.vertexBytes().length != s.vertexCount() * expectedStride) {
+                        closeVbos();
+                        return RebuildStatus.FORMAT_MISMATCH;
+                    }
+                    totalBytes += s.vertexBytes().length;
+                    totalVerts += s.vertexCount();
                 }
-                ByteBufferBuilder.Result res = bbb.build();
-                if (res != null) {
-                    int idxCount = mode.indexCount(totalVerts);
-                    VertexFormat.IndexType idxType = VertexFormat.IndexType.least(idxCount);
-                    try (MeshData mesh = new MeshData(res, new MeshData.DrawState(fmt, totalVerts, idxCount, mode, idxType))) {
-                        VertexBuffer vbo = new VertexBuffer(VertexBuffer.Usage.STATIC);
-                        vbo.bind();
-                        vbo.upload(mesh);
-                        VertexBuffer.unbind();
-                        compiledVbos.put(rt, vbo);
+                if (totalBytes <= 0L || totalVerts <= 0 || totalBytes > Integer.MAX_VALUE) {
+                    continue;
+                }
+
+                try (ByteBufferBuilder bbb = new ByteBufferBuilder((int) totalBytes)) {
+                    long ptr = bbb.reserve((int) totalBytes);
+                    ByteBuffer dst = MemoryUtil.memByteBuffer(ptr, (int) totalBytes);
+                    for (int i = 0; i < list.size(); i++) {
+                        dst.put(list.get(i).vertexBytes());
+                    }
+                    ByteBufferBuilder.Result res = bbb.build();
+                    if (res != null) {
+                        int idxCount = mode.indexCount(totalVerts);
+                        VertexFormat.IndexType idxType = VertexFormat.IndexType.least(idxCount);
+                        try (MeshData mesh = new MeshData(res, new MeshData.DrawState(fmt, totalVerts, idxCount, mode, idxType))) {
+                            VertexBuffer vbo = new VertexBuffer(VertexBuffer.Usage.STATIC);
+                            try {
+                                vbo.bind();
+                                vbo.upload(mesh);
+                            } catch (Throwable uploadErr) {
+                                try {
+                                    vbo.close();
+                                } catch (Throwable ignored) {}
+                                throw uploadErr;
+                            } finally {
+                                VertexBuffer.unbind();
+                            }
+                            compiledVbos.put(rt, vbo);
+                        }
                     }
                 }
             }
+        } catch (Throwable t) {
+            closeVbos();
+            throw t;
         }
 
         compiledKeys.clear();

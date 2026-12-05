@@ -41,6 +41,9 @@ public abstract class SingleQuadParticleMixin {
         if (!GpuParticleRenderer.isCapturing()) {
             return;
         }
+        if (((SingleQuadParticle) (Object) this).getFacingCameraMode() != SingleQuadParticle.FacingCameraMode.LOOKAT_XYZ) {
+            return;
+        }
 
         Particle self = (Particle) (Object) this;
         ParticleRenderType rt = self.getRenderType();

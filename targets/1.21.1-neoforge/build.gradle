@@ -62,6 +62,12 @@ tasks.named('processResources', ProcessResources).configure {
     }
 }
 
+tasks.named('jar', Jar).configure {
+    from('../../LICENSE') {
+        rename { "${it}_${project.base.archivesName.get()}" }
+    }
+}
+
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }

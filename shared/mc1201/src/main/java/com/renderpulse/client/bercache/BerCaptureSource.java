@@ -8,13 +8,11 @@ import net.minecraft.client.renderer.RenderType;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Captures vanilla and modded MultiBufferSource submissions for a single BlockEntity
- * into reusable BufferBuilders so Oculus/Iris extended vertex formats work natively.
+ * into a bounded pool of reusable BufferBuilders so Oculus/Iris extended vertex formats work natively.
  */
 public final class BerCaptureSource implements MultiBufferSource {
 
@@ -37,8 +35,11 @@ public final class BerCaptureSource implements MultiBufferSource {
         @Override public void unsetDefaultColor() {}
     }
 
-    private final Map<RenderType, BufferBuilder> builderPool = new HashMap<>(16);
-    private final List<RenderType> usedTypes = new ArrayList<>(4);
+    private static final NoopVertexConsumer NOOP = new NoopVertexConsumer();
+
+    private final BufferBuilder[] slotBuilders = new BufferBuilder[MAX_RENDER_TYPES_PER_BER];
+    private final RenderType[] slotTypes = new RenderType[MAX_RENDER_TYPES_PER_BER];
+    private int usedSlots = 0;
     private boolean unsupported = false;
     private String rejectReason = null;
 
@@ -50,7 +51,7 @@ public final class BerCaptureSource implements MultiBufferSource {
 
     public void beginCapture() {
         discardActiveBuilders();
-        usedTypes.clear();
+        usedSlots = 0;
         unsupported = false;
         rejectReason = null;
     }
@@ -58,52 +59,56 @@ public final class BerCaptureSource implements MultiBufferSource {
     @Override
     public VertexConsumer getBuffer(RenderType rt) {
         if (unsupported || rt == null) {
-            return new NoopVertexConsumer();
+            return NOOP;
         }
         VertexFormat.Mode mode = rt.mode();
         if (mode != VertexFormat.Mode.QUADS && mode != VertexFormat.Mode.TRIANGLES) {
             unsupported = true;
             rejectReason = "mode:" + mode.name();
-            return new NoopVertexConsumer();
+            return NOOP;
         }
         String reason = detectUnsupportedReason(rt);
         if (reason != null) {
             unsupported = true;
             rejectReason = reason;
-            return new NoopVertexConsumer();
+            return NOOP;
         }
 
-        BufferBuilder bb = builderPool.get(rt);
-        if (bb == null) {
-            if (usedTypes.size() >= MAX_RENDER_TYPES_PER_BER) {
-                unsupported = true;
-                rejectReason = "too_many_rt";
-                return new NoopVertexConsumer();
+        for (int i = 0; i < usedSlots; i++) {
+            if (rt.equals(slotTypes[i])) {
+                BufferBuilder bb = slotBuilders[i];
+                if (!bb.building()) {
+                    bb.begin(mode, rt.format());
+                }
+                return bb;
             }
-            bb = new BufferBuilder(INITIAL_BUILDER_BYTES);
-            builderPool.put(rt, bb);
-        } else if (!bb.building() && usedTypes.size() >= MAX_RENDER_TYPES_PER_BER) {
+        }
+
+        if (usedSlots >= MAX_RENDER_TYPES_PER_BER) {
             unsupported = true;
             rejectReason = "too_many_rt";
-            return new NoopVertexConsumer();
+            return NOOP;
         }
-
-        if (!bb.building()) {
-            bb.begin(mode, rt.format());
-            usedTypes.add(rt);
+        int slot = usedSlots++;
+        BufferBuilder bb = slotBuilders[slot];
+        if (bb == null) {
+            bb = new BufferBuilder(INITIAL_BUILDER_BYTES);
+            slotBuilders[slot] = bb;
         }
+        slotTypes[slot] = rt;
+        bb.begin(mode, rt.format());
         return bb;
     }
 
     public CaptureResult endCapture() {
-        List<CapturedSlice> slices = unsupported ? null : new ArrayList<>(usedTypes.size());
+        List<CapturedSlice> slices = unsupported ? null : new ArrayList<>(usedSlots);
         long hash = 0xCBF29CE484222325L;
 
         try {
-            for (int i = 0; i < usedTypes.size(); i++) {
-                RenderType rt = usedTypes.get(i);
-                BufferBuilder bb = builderPool.get(rt);
-                if (bb == null || !bb.building()) {
+            for (int i = 0; i < usedSlots; i++) {
+                RenderType rt = slotTypes[i];
+                BufferBuilder bb = slotBuilders[i];
+                if (rt == null || bb == null || !bb.building()) {
                     continue;
                 }
                 BufferBuilder.RenderedBuffer rb = null;
@@ -134,7 +139,7 @@ public final class BerCaptureSource implements MultiBufferSource {
             }
         } finally {
             discardActiveBuilders();
-            usedTypes.clear();
+            usedSlots = 0;
         }
 
         if (unsupported || slices == null || slices.isEmpty()) {
@@ -145,20 +150,24 @@ public final class BerCaptureSource implements MultiBufferSource {
 
     public void destroyAll() {
         discardActiveBuilders();
-        usedTypes.clear();
-        builderPool.clear();
+        usedSlots = 0;
+        for (int i = 0; i < MAX_RENDER_TYPES_PER_BER; i++) {
+            slotBuilders[i] = null;
+            slotTypes[i] = null;
+        }
         unsupported = false;
         rejectReason = null;
     }
 
     private void discardActiveBuilders() {
-        for (int i = 0; i < usedTypes.size(); i++) {
-            BufferBuilder bb = builderPool.get(usedTypes.get(i));
+        for (int i = 0; i < usedSlots; i++) {
+            BufferBuilder bb = slotBuilders[i];
             if (bb != null && bb.building()) {
                 try {
                     bb.discard();
                 } catch (Throwable ignored) {}
             }
+            slotTypes[i] = null;
         }
     }
 
@@ -167,9 +176,12 @@ public final class BerCaptureSource implements MultiBufferSource {
         String s = rt.toString();
         if (s.contains("glint")) return "glint";
         if (s.contains("end_portal") || s.contains("end_gateway")) return "portal";
-        if (s.contains("lightning")) return "lightning";
+        if (s.contains("lightning") || s.contains("energy_swirl")) return "fx_shader";
         if (s.contains("crumbling")) return "crumbling";
         if (s.contains("water_mask")) return "water_mask";
+        if (s.contains("lines") || s.contains("line_strip")) return "lines";
+        if (s.contains("beacon_beam")) return "beacon_beam";
+        if (rt.format().getVertexSize() <= 0) return "empty_fmt";
         return null;
     }
 
@@ -178,8 +190,22 @@ public final class BerCaptureSource implements MultiBufferSource {
         h *= 0x100000001B3L;
         h ^= raw.length;
         h *= 0x100000001B3L;
-        int step = raw.length <= 2048 ? 1 : 4;
-        for (int i = 0; i < raw.length; i += step) {
+        int i = 0;
+        int limit = raw.length & ~7;
+        for (; i < limit; i += 8) {
+            long word = ((long) raw[i] & 0xFFL)
+                    | (((long) raw[i + 1] & 0xFFL) << 8)
+                    | (((long) raw[i + 2] & 0xFFL) << 16)
+                    | (((long) raw[i + 3] & 0xFFL) << 24)
+                    | (((long) raw[i + 4] & 0xFFL) << 32)
+                    | (((long) raw[i + 5] & 0xFFL) << 40)
+                    | (((long) raw[i + 6] & 0xFFL) << 48)
+                    | (((long) raw[i + 7] & 0xFFL) << 56);
+            h ^= word;
+            h *= 0x9E3779B97F4A7C15L;
+            h = Long.rotateLeft(h, 27);
+        }
+        for (; i < raw.length; i++) {
             h ^= (raw[i] & 0xFFL);
             h *= 0x100000001B3L;
         }

@@ -50,12 +50,28 @@ public abstract class EntityRenderDispatcherMixin {
         if (entity instanceof Player) {
             return;
         }
-        if (com.renderpulse.client.ModCompatRules.isShipyardBlockCoords((int) entity.getX(), (int) entity.getZ())
-                || com.renderpulse.client.SableCompat.isEntityInSubLevel(entity)) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || entity.level() != mc.level) {
             return;
         }
+        if (com.renderpulse.client.ModCompatRules.isShipyardBlockCoords((int) Math.floor(entity.getX()), (int) Math.floor(entity.getZ()))
+                || com.renderpulse.client.SableCompat.isEntityInSubLevel(entity)
+                || com.renderpulse.client.ModCompatRules.isDynamicEcosystemEntity(
+                RenderPulseProfiler.getEntityTypeId(entity.getType()), entity.getClass())) {
+            return;
+        }
+        if (entity.isPassenger()) {
+            Entity vehicle = entity.getVehicle();
+            if (vehicle != null && (com.renderpulse.client.ModCompatRules.isShipyardBlockCoords(
+                    (int) Math.floor(vehicle.getX()), (int) Math.floor(vehicle.getZ()))
+                    || com.renderpulse.client.SableCompat.isEntityInSubLevel(vehicle)
+                    || com.renderpulse.client.ModCompatRules.isDynamicEcosystemEntity(
+                    RenderPulseProfiler.getEntityTypeId(vehicle.getType()), vehicle.getClass()))) {
+                return;
+            }
+        }
 
-        Camera cam = Minecraft.getInstance().gameRenderer.getMainCamera();
+        Camera cam = mc.gameRenderer.getMainCamera();
         Vec3 cp = cam != null ? cam.getPosition() : new Vec3(camX, camY, camZ);
         double dx = entity.getX() - cp.x;
         double dy = entity.getY() - cp.y;
@@ -137,7 +153,7 @@ public abstract class EntityRenderDispatcherMixin {
             int packedLight,
             CallbackInfo ci
     ) {
-        if (!OculusCompat.isRenderingShadows()) {
+        if (RenderPulseProfiler.isProfilingActive() && !OculusCompat.isRenderingShadows()) {
             RenderPulseProfiler.beginEntityTiming();
         }
     }
@@ -155,7 +171,7 @@ public abstract class EntityRenderDispatcherMixin {
             int packedLight,
             CallbackInfo ci
     ) {
-        if (!OculusCompat.isRenderingShadows()) {
+        if (RenderPulseProfiler.isProfilingActive() && !OculusCompat.isRenderingShadows()) {
             RenderPulseProfiler.endEntityTiming(entity.getType());
         }
     }

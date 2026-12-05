@@ -44,6 +44,8 @@ public final class RenderPulseDiagnostics {
 
     public static void runAndReport(Consumer<Component> source) {
         Minecraft mc = Minecraft.getInstance();
+        boolean profilingWasActive = RenderPulseProfiler.isProfilingActive();
+        RenderPulseProfiler.triggerDiagSampling(2000L);
         boolean master = RenderPulseConfigData.masterEnabled;
         String preset = RenderPulseConfigData.activePreset.name();
         boolean shader = OculusCompat.isShaderPackInUse();
@@ -78,7 +80,7 @@ public final class RenderPulseDiagnostics {
         int chunksPaced = RenderPulseProfiler.getChunksPacedPerSec();
         int particlesThinned = RenderPulseProfiler.getParticlesThinnedPerSec();
 
-        String verdict = computeVerdict(master, shader, berMs, berDrawn, vbo, hizTested, hizCulled, topLive);
+        String verdict = computeVerdict(master, shader, profilingWasActive, berMs, berDrawn, vbo, hizTested, hizCulled, topLive);
 
         String savedName = saveJsonReport(
                 mc, master, preset, shader, fps,
@@ -186,6 +188,7 @@ public final class RenderPulseDiagnostics {
     private static String computeVerdict(
             boolean master,
             boolean shader,
+            boolean profilingWasActive,
             double berMs,
             int berDrawn,
             BerMeshCacheManager.DiagSnapshot vbo,
@@ -198,6 +201,9 @@ public final class RenderPulseDiagnostics {
         }
         if (vbo.disabledOnError()) {
             return "BER VBO 缓存因异常保护已熔断，请将游戏日志 latest.log 与此报告发给开发者排查。";
+        }
+        if (!profilingWasActive) {
+            return "实时 BER/实体耗时采样此前处于零开销休眠态，已自动唤醒 2 秒采样窗口；请 1 秒后再运行一次 /renderpulse diag 查看精确毫秒级耗时。";
         }
         if (berMs < 1.0 && vbo.cachedHits() > 0) {
             return shader

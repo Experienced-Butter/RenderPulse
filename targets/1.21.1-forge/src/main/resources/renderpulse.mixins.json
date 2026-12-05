@@ -6,6 +6,7 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "BlockEntityRenderDispatcherMixin",
+    "ChatComponentAccessor",
     "ClientPacketListenerMixin",
     "EntityRenderDispatcherMixin",
     "ForgeHudOverlayMixin",

@@ -55,6 +55,7 @@ public class RenderPulseScreen extends Screen {
                 presetLabel("gui.renderpulse.preset.off", curPreset == RenderPulseConfigData.PresetMode.OFF), b -> {
             RenderPulseConfigData.applyPreset(RenderPulseConfigData.PresetMode.OFF, true);
             BerCullingHelper.invalidateCache();
+            BerMeshCacheManager.invalidateAll();
             GpuHudCache.invalidate();
             HiZOcclusionCuller.invalidateDepthCache();
             this.init();
@@ -194,12 +195,17 @@ public class RenderPulseScreen extends Screen {
         // Bottom Actions
         int bottomY = Math.max(y + rowStep + 3, this.height - 26);
         Button benchBtn = Button.builder(Component.translatable("gui.renderpulse.bench"), b -> {
+            RenderPulsePlatform.saveConfig();
+            BerCullingHelper.invalidateCache();
+            GpuHudCache.invalidate();
+            HiZOcclusionCuller.invalidateDepthCache();
             Minecraft mc = Minecraft.getInstance();
             mc.setScreen(null);
             if (mc.player != null) {
                 RenderPulseBenchmark.start(6);
             }
         }).bounds(leftX, bottomY, colW, rowH).build();
+        benchBtn.active = (this.minecraft != null && this.minecraft.player != null);
         registerTooltip(addRenderableWidget(benchBtn), "gui.renderpulse.tip.bench");
 
         Button doneBtn = Button.builder(Component.translatable("gui.renderpulse.done"), b -> this.onClose())

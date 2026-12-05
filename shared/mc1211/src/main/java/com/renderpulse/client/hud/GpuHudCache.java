@@ -10,23 +10,28 @@ import com.renderpulse.client.FrameBudgetTracker;
 import com.renderpulse.client.RenderPulseProfiler;
 import com.renderpulse.client.upscale.WorldUpscaler;
 import com.renderpulse.config.RenderPulseConfigData;
+import com.renderpulse.mixin.ChatComponentAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Method;
+import java.util.List;
 
 /**
  * GPU Offscreen HUD FBO Compositor:
@@ -92,7 +97,6 @@ public final class GpuHudCache {
     private static MethodHandle xaeroPreHandle = null;
     private static boolean xaeroPassthroughFailed = false;
     private static boolean renderingXaeroWaypointsLive = false;
-    private static boolean cachedFramebufferSrgb = false;
 
     private static long statWindowStartNs = System.nanoTime();
     private static int totalFrames = 0;
@@ -121,23 +125,25 @@ public final class GpuHudCache {
         return renderingXaeroWaypointsLive;
     }
 
-    public static void registerXaeroWaypointsHost(Object clientEvents) {
+    public static boolean registerXaeroWaypointsHost(Object clientEvents) {
         if (clientEvents == null || xaeroPassthroughFailed) {
-            return;
+            return false;
         }
         if (xaeroClientEvents == clientEvents && xaeroPreHandle != null) {
-            return;
+            return true;
         }
         try {
             Method m = clientEvents.getClass().getMethod("handleRenderGameOverlayEventPre", GuiGraphics.class, float.class);
             m.setAccessible(true);
             xaeroPreHandle = MethodHandles.publicLookup().unreflect(m);
             xaeroClientEvents = clientEvents;
+            return true;
         } catch (Throwable t) {
             RenderPulsePlatform.LOGGER.warn("Failed to bind Xaero live waypoints passthrough: {}", t.toString());
             xaeroPassthroughFailed = true;
             xaeroClientEvents = null;
             xaeroPreHandle = null;
+            return false;
         }
     }
 
@@ -147,6 +153,10 @@ public final class GpuHudCache {
 
     public static void setYsmLiveHook(YsmLiveHook hook) {
         ysmLiveHook = hook;
+    }
+
+    public static boolean hasYsmLiveHook() {
+        return ysmLiveHook != null;
     }
 
     public static void invalidate() {
@@ -170,7 +180,6 @@ public final class GpuHudCache {
         xaeroPreHandle = null;
         xaeroPassthroughFailed = false;
         renderingXaeroWaypointsLive = false;
-        cachedFramebufferSrgb = false;
         if (hudTarget != null) {
             hudTarget.destroyBuffers();
             hudTarget = null;
@@ -296,7 +305,6 @@ public final class GpuHudCache {
             return true;
         }
 
-        cachedFramebufferSrgb = GL11.glIsEnabled(GL30.GL_FRAMEBUFFER_SRGB);
         recordFrame(false, now);
         prevTarget = outTarget;
         lastFingerprint = fp;
@@ -306,6 +314,7 @@ public final class GpuHudCache {
         capturingHud = true;
 
         hudTarget.bindWrite(true);
+        RenderSystem.disableScissor();
         RenderSystem.colorMask(true, true, true, true);
         RenderSystem.depthMask(true);
         RenderSystem.clearColor(0.0f, 0.0f, 0.0f, 0.0f);
@@ -362,6 +371,11 @@ public final class GpuHudCache {
         renderingXaeroWaypointsLive = true;
         try {
             dst.bindWrite(true);
+            RenderSystem.disableScissor();
+            RenderSystem.colorMask(true, true, true, true);
+            RenderSystem.depthFunc(GL11.GL_LEQUAL);
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
             xaeroPreHandle.invoke(xaeroClientEvents, gg, partialTick);
             gg.flush();
         } catch (Throwable t) {
@@ -370,6 +384,7 @@ public final class GpuHudCache {
             xaeroClientEvents = null;
             xaeroPreHandle = null;
         } finally {
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
             renderingXaeroWaypointsLive = false;
         }
     }
@@ -389,18 +404,25 @@ public final class GpuHudCache {
 
     private static void compositeOnto(RenderTarget dst) {
         if (hudTarget == null) return;
-        boolean disableSrgb = cachedFramebufferSrgb;
+        boolean disableSrgb = GL11.glIsEnabled(GL30.GL_FRAMEBUFFER_SRGB);
         try {
             BufferUploader.reset();
+            ShaderInstance prevShader = RenderSystem.getShader();
+            if (prevShader != null) {
+                prevShader.clear();
+            }
             dst.bindWrite(true);
 
             if (disableSrgb) {
                 GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
             }
+            RenderSystem.disableScissor();
+            RenderSystem.colorMask(true, true, true, true);
             RenderSystem.disableDepthTest();
             RenderSystem.depthMask(false);
             RenderSystem.disableCull();
             RenderSystem.enableBlend();
+            RenderSystem.blendEquation(GL14.GL_FUNC_ADD);
             RenderSystem.blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ZERO, GL11.GL_ONE);
 
             GlStateManager._glBindVertexArray(emptyVao);
@@ -425,8 +447,10 @@ public final class GpuHudCache {
             RenderSystem.defaultBlendFunc();
             RenderSystem.disableBlend();
             RenderSystem.depthMask(true);
+            RenderSystem.depthFunc(GL11.GL_LEQUAL);
             RenderSystem.enableDepthTest();
             RenderSystem.enableCull();
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
             BufferUploader.reset();
         }
     }
@@ -462,7 +486,15 @@ public final class GpuHudCache {
         h = 31 * h + itemHash(p.getOffhandItem());
         h = 31 * h + hitResultHash(mc.hitResult);
         h = 31 * h + RenderPulseProfiler.getSnapshotVersion();
-        h = 31 * h + mc.gui.getChat().getRecentChat().size();
+        h = 31 * h + (mc.options.keyPlayerList.isDown() ? 1 : 0);
+        if (mc.gui != null && mc.gui.getChat() != null) {
+            List<?> lines = ((ChatComponentAccessor) mc.gui.getChat()).renderpulse$getTrimmedMessages();
+            int size = lines != null ? lines.size() : 0;
+            h = 31 * h + size;
+            if (size > 0) {
+                h = 31 * h + System.identityHashCode(lines.get(0));
+            }
+        }
         return h;
     }
 
@@ -491,11 +523,19 @@ public final class GpuHudCache {
     private static boolean ensureProgram() {
         if (initFailed) return false;
         if (compositeProgram != 0 && emptyVao != 0) return true;
+        int newVao = 0;
+        int vs = 0;
+        int fs = 0;
+        int prog = 0;
         try {
-            emptyVao = GL30.glGenVertexArrays();
-            int vs = compileShader(GL20.GL_VERTEX_SHADER, FULLSCREEN_VERT);
-            int fs = compileShader(GL20.GL_FRAGMENT_SHADER, COMPOSITE_FRAG);
-            int prog = GL20.glCreateProgram();
+            if (!GL.getCapabilities().OpenGL33) {
+                initFailed = true;
+                return false;
+            }
+            newVao = GL30.glGenVertexArrays();
+            vs = compileShader(GL20.GL_VERTEX_SHADER, FULLSCREEN_VERT);
+            fs = compileShader(GL20.GL_FRAGMENT_SHADER, COMPOSITE_FRAG);
+            prog = GL20.glCreateProgram();
             GL20.glAttachShader(prog, vs);
             GL20.glAttachShader(prog, fs);
             GL20.glLinkProgram(prog);
@@ -503,11 +543,18 @@ public final class GpuHudCache {
                 throw new IllegalStateException(GL20.glGetProgramInfoLog(prog));
             }
             GL20.glDeleteShader(vs);
+            vs = 0;
             GL20.glDeleteShader(fs);
+            fs = 0;
+            emptyVao = newVao;
             compositeProgram = prog;
             uHudTexLoc = GL20.glGetUniformLocation(compositeProgram, "uHudTex");
             return true;
         } catch (Throwable t) {
+            if (vs != 0) GL20.glDeleteShader(vs);
+            if (fs != 0) GL20.glDeleteShader(fs);
+            if (prog != 0) GL20.glDeleteProgram(prog);
+            if (newVao != 0) GL30.glDeleteVertexArrays(newVao);
             RenderPulsePlatform.LOGGER.error("Failed to init GPU HUD Cache shader", t);
             initFailed = true;
             return false;
@@ -519,7 +566,9 @@ public final class GpuHudCache {
         GL20.glShaderSource(sh, src);
         GL20.glCompileShader(sh);
         if (GL20.glGetShaderi(sh, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
-            throw new IllegalStateException(GL20.glGetShaderInfoLog(sh));
+            String log = GL20.glGetShaderInfoLog(sh);
+            GL20.glDeleteShader(sh);
+            throw new IllegalStateException(log);
         }
         return sh;
     }

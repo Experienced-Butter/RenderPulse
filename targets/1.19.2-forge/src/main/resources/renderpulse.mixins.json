@@ -8,6 +8,7 @@
   "client": [
     "BlockEntityRenderDispatcherMixin",
     "BufferBuilderAccessor",
+    "ChatComponentAccessor",
     "ClientPacketListenerMixin",
     "EmbeddiumChunkMixin",
     "EmbeddiumHiZMixin",

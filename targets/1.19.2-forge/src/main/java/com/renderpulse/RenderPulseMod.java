@@ -4,7 +4,9 @@ import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Matrix4f;
+import com.renderpulse.client.BerCullingHelper;
 import com.renderpulse.client.LightColorCache;
+import com.renderpulse.client.RenderPulseBenchmark;
 import com.renderpulse.client.RenderPulseCommands;
 import com.renderpulse.client.RenderPulseHud;
 import com.renderpulse.client.RenderPulseScreen;
@@ -92,6 +94,8 @@ public class RenderPulseMod {
         modBus.addListener((ModConfigEvent.Reloading e) -> {
             if (e.getConfig().getSpec() == ForgeConfigBridge.CLIENT_SPEC) {
                 ForgeConfigBridge.syncFromSpec();
+                BerCullingHelper.invalidateCache();
+                GpuHudCache.invalidate();
             }
         });
         modBus.addListener((RegisterKeyMappingsEvent e) -> {
@@ -169,8 +173,10 @@ public class RenderPulseMod {
             if (e.getOverlay() == VanillaGuiOverlay.VIGNETTE.type()) {
                 e.setCanceled(true);
             } else if (YSM_EXTRA_PLAYER_ID.equals(e.getOverlay().id())) {
-                ysmExtraPlayerOverlay = e.getOverlay();
-                e.setCanceled(true);
+                if (GpuHudCache.hasYsmLiveHook()) {
+                    ysmExtraPlayerOverlay = e.getOverlay();
+                    e.setCanceled(true);
+                }
             }
         });
         bus.addListener((RenderGuiOverlayEvent.Post e) -> {
@@ -187,6 +193,7 @@ public class RenderPulseMod {
         bus.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
             ysmExtraPlayerOverlay = null;
             ysmFallbackLookedUp = false;
+            RenderPulseBenchmark.onLoggingOut();
             BerMeshCacheManager.onLoggingOut();
             InstancedBerRenderer.onLoggingOut();
             HiZOcclusionCuller.onLoggingOut();

@@ -1,9 +1,13 @@
 package com.renderpulse.client.instancing;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.shaders.FogShape;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.renderpulse.client.BerCullingHelper;
+import com.renderpulse.client.upscale.WorldUpscaler;
 import com.renderpulse.platform.RenderPulsePlatform;
 import com.renderpulse.client.OculusCompat;
 import com.renderpulse.client.RenderPulseProfiler;
@@ -12,6 +16,7 @@ import com.renderpulse.config.RenderPulseConfigData;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -19,8 +24,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BellBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
-import net.minecraft.world.level.block.entity.ChestBlockEntity;
-import net.minecraft.world.level.block.entity.EnderChestBlockEntity;
+import net.minecraft.world.level.block.entity.LidBlockEntity;
 import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.world.level.block.entity.SkullBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -74,15 +78,24 @@ public final class InstancedBerRenderer {
 
             uniform mat4 uView;
             uniform mat4 uProj;
+            uniform int uFogShape;
 
             out vec4 vColor;
             out vec2 vUv;
             out vec2 vLightUv;
+            out float vFogDist;
 
             void main() {
                 vec3 worldRel = inPos + instOffset;
                 gl_Position = uProj * uView * vec4(worldRel, 1.0);
-                float dirShade = 0.75 + 0.25 * max(0.0, dot(normalize(inNormal), normalize(vec3(0.2, 1.0, 0.25))));
+                if (uFogShape == 0) {
+                    vFogDist = length(worldRel);
+                } else {
+                    vFogDist = max(length(worldRel.xz), abs(worldRel.y));
+                }
+                float nLen = length(inNormal);
+                vec3 n = nLen > 1e-5 ? (inNormal / nLen) : vec3(0.0, 1.0, 0.0);
+                float dirShade = 0.75 + 0.25 * max(0.0, dot(n, normalize(vec3(0.2, 1.0, 0.25))));
                 vColor = vec4(inColor.rgb * dirShade, inColor.a);
                 vUv = inUv;
                 vLightUv = (instLight * 15.0 + 0.5) / 16.0;
@@ -94,16 +107,25 @@ public final class InstancedBerRenderer {
             in vec4 vColor;
             in vec2 vUv;
             in vec2 vLightUv;
+            in float vFogDist;
             out vec4 fragColor;
 
             uniform sampler2D uTex;
             uniform sampler2D uLightmap;
+            uniform float uFogStart;
+            uniform float uFogEnd;
+            uniform vec4 uFogColor;
 
             void main() {
                 vec4 tex = texture(uTex, vUv);
                 if (tex.a < 0.1) discard;
                 vec3 lm = texture(uLightmap, vLightUv).rgb;
-                fragColor = vec4(tex.rgb * vColor.rgb * lm, tex.a * vColor.a);
+                vec4 col = vec4(tex.rgb * vColor.rgb * lm, tex.a * vColor.a);
+                if (vFogDist > uFogStart && uFogEnd > uFogStart) {
+                    float fogFactor = clamp((vFogDist - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0) * uFogColor.a;
+                    col.rgb = mix(col.rgb, uFogColor.rgb, fogFactor);
+                }
+                fragColor = col;
             }
             """;
 
@@ -145,6 +167,14 @@ public final class InstancedBerRenderer {
     private static final IntBuffer INDIRECT_CMD_BUF = BufferUtils.createIntBuffer(MAX_INDIRECT_COMMANDS * 4);
 
     private static int program = 0;
+    private static int uViewLoc = -1;
+    private static int uProjLoc = -1;
+    private static int uTexLoc = -1;
+    private static int uLightmapLoc = -1;
+    private static int uFogStartLoc = -1;
+    private static int uFogEndLoc = -1;
+    private static int uFogColorLoc = -1;
+    private static int uFogShapeLoc = -1;
     private static int indirectCmdVbo = 0;
     private static boolean indirectSupported = false;
     private static boolean initFailed = false;
@@ -161,6 +191,10 @@ public final class InstancedBerRenderer {
     public static int getLastBatchCount() { return lastBatchCount; }
     public static boolean isPersistentBufferActive() { return RING.isPersistentActive(); }
     public static boolean isIndirectDrawActive() { return indirectSupported && indirectCmdVbo != 0; }
+
+    public static void onFrameStart() {
+        clearFrameBatches();
+    }
 
     public static boolean isInstancingActive() {
         return RenderPulseConfigData.masterEnabled
@@ -189,10 +223,16 @@ public final class InstancedBerRenderer {
             GlStateManager._glDeleteBuffers(indirectCmdVbo);
             indirectCmdVbo = 0;
         }
+        if (program != 0) {
+            GL20.glDeleteProgram(program);
+            program = 0;
+        }
+        uViewLoc = uProjLoc = uTexLoc = uLightmapLoc = -1;
+        uFogStartLoc = uFogEndLoc = uFogColorLoc = uFogShapeLoc = -1;
     }
 
     public static void onLoggingOut() {
-        RenderSystem.recordRenderCall(InstancedBerRenderer::invalidateCache);
+        RenderSystem.recordRenderCall(InstancedBerRenderer::destroyResources);
     }
 
     public static void onResourceReload() {
@@ -220,11 +260,11 @@ public final class InstancedBerRenderer {
             T be, BlockEntityRenderer<T> renderer, float partialTick, Camera camera
     ) {
         if (!isInstancingActive()) return false;
+        if (BerCullingHelper.isNonMainWorldBlockEntity(be)) return false;
         if (!isEligibleType(be.getType())) return false;
 
         // Dynamic state guards: fall back to vanilla during animations or per-instance custom skins
-        if (be instanceof ChestBlockEntity chest && chest.getOpenNess(partialTick) > 0.001f) return false;
-        if (be instanceof EnderChestBlockEntity ender && ender.getOpenNess(partialTick) > 0.001f) return false;
+        if (be instanceof LidBlockEntity lid && lid.getOpenNess(partialTick) > 0.001f) return false;
         if (be instanceof ShulkerBoxBlockEntity shulker && shulker.getProgress(partialTick) > 0.001f) return false;
         if (be instanceof BellBlockEntity bell && bell.shaking) return false;
         if (be instanceof SkullBlockEntity skull) {
@@ -303,21 +343,53 @@ public final class InstancedBerRenderer {
         RING.beginFrame();
         boolean useIndirect = isIndirectDrawActive();
 
+        int prevProgram = GlStateManager._getInteger(GL20.GL_CURRENT_PROGRAM);
+        int prevActiveTex = GlStateManager._getInteger(GL13.GL_ACTIVE_TEXTURE);
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+        int prevTex0 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        GlStateManager._activeTexture(GL13.GL_TEXTURE1);
+        int prevTex1 = GlStateManager._getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        boolean prevCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        boolean lightLayerOn = false;
+
         try {
             BufferUploader.reset();
+            RenderTarget wt = WorldUpscaler.getActiveWorldTarget();
+            if (wt != null) {
+                GlStateManager._viewport(0, 0, wt.viewWidth, wt.viewHeight);
+            }
             RenderSystem.enableDepthTest();
             RenderSystem.depthMask(true);
             RenderSystem.disableCull();
             RenderSystem.disableBlend();
 
             mc.gameRenderer.lightTexture().turnOnLightLayer();
+            lightLayerOn = true;
             int lightmapTexId = RenderSystem.getShaderTexture(2);
 
+            ShaderInstance prevShader = RenderSystem.getShader();
+            if (prevShader != null) {
+                prevShader.clear();
+            }
             GlStateManager._glUseProgram(program);
-            uploadMat4("uView", poseStack.last().pose());
-            uploadMat4("uProj", projectionMatrix);
-            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uTex"), 0);
-            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uLightmap"), 1);
+            uploadMat4(uViewLoc, poseStack.last().pose());
+            uploadMat4(uProjLoc, projectionMatrix);
+            if (uTexLoc >= 0) GL20.glUniform1i(uTexLoc, 0);
+            if (uLightmapLoc >= 0) GL20.glUniform1i(uLightmapLoc, 1);
+            if (uFogStartLoc >= 0) GL20.glUniform1f(uFogStartLoc, RenderSystem.getShaderFogStart());
+            if (uFogEndLoc >= 0) GL20.glUniform1f(uFogEndLoc, RenderSystem.getShaderFogEnd());
+            if (uFogColorLoc >= 0) {
+                float[] fc = RenderSystem.getShaderFogColor();
+                if (fc != null && fc.length >= 4) {
+                    GL20.glUniform4f(uFogColorLoc, fc[0], fc[1], fc[2], fc[3]);
+                } else {
+                    GL20.glUniform4f(uFogColorLoc, 0f, 0f, 0f, 0f);
+                }
+            }
+            if (uFogShapeLoc >= 0) {
+                FogShape shape = RenderSystem.getShaderFogShape();
+                GL20.glUniform1i(uFogShapeLoc, shape != null ? shape.getIndex() : 0);
+            }
 
             GlStateManager._activeTexture(GL13.GL_TEXTURE1);
             GlStateManager._bindTexture(lightmapTexId);
@@ -339,7 +411,6 @@ public final class InstancedBerRenderer {
                 GL15.glBufferData(GL40.GL_DRAW_INDIRECT_BUFFER, INDIRECT_CMD_BUF, GL15.GL_STREAM_DRAW);
             }
 
-            int ringVbo = RING.getBufferId();
             int cmdIdx = 0;
             for (Map.Entry<CapturedMesh, FloatBatch> entry : FRAME_BATCHES.entrySet()) {
                 FloatBatch batch = entry.getValue();
@@ -351,6 +422,7 @@ public final class InstancedBerRenderer {
                     cmdIdx += entry.getKey().subMeshes.size();
                     continue;
                 }
+                int writeVbo = RING.getLastWriteBufferId();
 
                 totalInst += count;
 
@@ -360,7 +432,7 @@ public final class InstancedBerRenderer {
                     GlStateManager._bindTexture(tex.getId());
 
                     GlStateManager._glBindVertexArray(sm.vao);
-                    GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, ringVbo);
+                    GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, writeVbo);
                     // attr 4: instOffset (3f)
                     GL20.glEnableVertexAttribArray(4);
                     GL20.glVertexAttribPointer(4, 3, GL11.GL_FLOAT, false, 5 * Float.BYTES, byteOffset);
@@ -387,15 +459,23 @@ public final class InstancedBerRenderer {
             if (useIndirect) {
                 GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
             }
+            if (lightLayerOn) {
+                mc.gameRenderer.lightTexture().turnOffLightLayer();
+            }
             GlStateManager._activeTexture(GL13.GL_TEXTURE1);
-            GlStateManager._bindTexture(0);
+            GlStateManager._bindTexture(prevTex1);
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-            GlStateManager._bindTexture(0);
+            GlStateManager._bindTexture(prevTex0);
+            GlStateManager._activeTexture(prevActiveTex);
             GlStateManager._glBindVertexArray(0);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
-            GlStateManager._glUseProgram(0);
+            GlStateManager._glUseProgram(prevProgram);
             BufferUploader.reset();
-            RenderSystem.enableCull();
+            if (prevCull) {
+                RenderSystem.enableCull();
+            } else {
+                RenderSystem.disableCull();
+            }
 
             clearFrameBatches();
             lastInstancedCount = totalInst;
@@ -411,20 +491,28 @@ public final class InstancedBerRenderer {
         capturesThisFrame = 0;
     }
 
-    private static void uploadMat4(String name, Matrix4f mat) {
+    private static void uploadMat4(int loc, Matrix4f mat) {
+        if (loc < 0) return;
         MAT_BUF.clear();
         mat.get(MAT_BUF);
         MAT_BUF.rewind();
-        GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, name), false, MAT_BUF);
+        GL20.glUniformMatrix4fv(loc, false, MAT_BUF);
     }
 
     private static boolean ensureProgram() {
         if (initFailed) return false;
         if (program != 0) return true;
+        int vs = 0;
+        int fs = 0;
+        int prog = 0;
         try {
-            int vs = compileShader(GL20.GL_VERTEX_SHADER, VERT_SRC);
-            int fs = compileShader(GL20.GL_FRAGMENT_SHADER, FRAG_SRC);
-            int prog = GL20.glCreateProgram();
+            if (!GL.getCapabilities().OpenGL33) {
+                initFailed = true;
+                return false;
+            }
+            vs = compileShader(GL20.GL_VERTEX_SHADER, VERT_SRC);
+            fs = compileShader(GL20.GL_FRAGMENT_SHADER, FRAG_SRC);
+            prog = GL20.glCreateProgram();
             GL20.glAttachShader(prog, vs);
             GL20.glAttachShader(prog, fs);
             GL20.glLinkProgram(prog);
@@ -432,14 +520,27 @@ public final class InstancedBerRenderer {
                 throw new IllegalStateException(GL20.glGetProgramInfoLog(prog));
             }
             GL20.glDeleteShader(vs);
+            vs = 0;
             GL20.glDeleteShader(fs);
+            fs = 0;
             program = prog;
+            uViewLoc = GL20.glGetUniformLocation(program, "uView");
+            uProjLoc = GL20.glGetUniformLocation(program, "uProj");
+            uTexLoc = GL20.glGetUniformLocation(program, "uTex");
+            uLightmapLoc = GL20.glGetUniformLocation(program, "uLightmap");
+            uFogStartLoc = GL20.glGetUniformLocation(program, "uFogStart");
+            uFogEndLoc = GL20.glGetUniformLocation(program, "uFogEnd");
+            uFogColorLoc = GL20.glGetUniformLocation(program, "uFogColor");
+            uFogShapeLoc = GL20.glGetUniformLocation(program, "uFogShape");
             indirectSupported = GL.getCapabilities().OpenGL43;
             if (indirectSupported && indirectCmdVbo == 0) {
                 indirectCmdVbo = GlStateManager._glGenBuffers();
             }
             return true;
         } catch (Throwable t) {
+            if (vs != 0) GL20.glDeleteShader(vs);
+            if (fs != 0) GL20.glDeleteShader(fs);
+            if (prog != 0) GL20.glDeleteProgram(prog);
             RenderPulsePlatform.LOGGER.error("Failed to init GPU Instancing shader", t);
             initFailed = true;
             return false;
@@ -451,7 +552,9 @@ public final class InstancedBerRenderer {
         GL20.glShaderSource(sh, src);
         GL20.glCompileShader(sh);
         if (GL20.glGetShaderi(sh, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
-            throw new IllegalStateException(GL20.glGetShaderInfoLog(sh));
+            String log = GL20.glGetShaderInfoLog(sh);
+            GL20.glDeleteShader(sh);
+            throw new IllegalStateException(log);
         }
         return sh;
     }

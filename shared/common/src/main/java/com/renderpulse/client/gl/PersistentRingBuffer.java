@@ -18,7 +18,7 @@ import java.nio.FloatBuffer;
 /**
  * Triple-buffered OpenGL 4.4 / ARB_buffer_storage persistent-coherent mapped ring buffer
  * with GLsync fences, eliminating per-frame glBufferData CPU-GPU synchronization stalls.
- * Cleanly falls back to GL_STREAM_DRAW on legacy drivers/GPUs.
+ * Cleanly falls back to a separate mutable STREAM_DRAW buffer on legacy GPUs or slot overflow.
  */
 public final class PersistentRingBuffer {
 
@@ -28,6 +28,8 @@ public final class PersistentRingBuffer {
     private final long[] fences = new long[SLOTS];
 
     private int bufferId = 0;
+    private int overflowBufferId = 0;
+    private int lastWriteBufferId = 0;
     private boolean initialized = false;
     private boolean persistentActive = false;
     private ByteBuffer mappedBytes = null;
@@ -45,6 +47,7 @@ public final class PersistentRingBuffer {
     public boolean ensureInitialized() {
         if (initialized) return bufferId != 0;
         initialized = true;
+        int prevVbo = GlStateManager._getInteger(GL15.GL_ARRAY_BUFFER_BINDING);
         try {
             bufferId = GlStateManager._glGenBuffers();
             if (bufferId == 0) {
@@ -52,7 +55,6 @@ public final class PersistentRingBuffer {
             }
             GLCapabilities caps = GL.getCapabilities();
             long totalBytes = (long) slotSizeBytes * SLOTS;
-            int prevVbo = GlStateManager._getInteger(GL15.GL_ARRAY_BUFFER_BINDING);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, bufferId);
 
             if (caps.OpenGL44 || caps.GL_ARB_buffer_storage) {
@@ -86,18 +88,23 @@ public final class PersistentRingBuffer {
             if (!persistentActive) {
                 fallbackBuf = BufferUtils.createFloatBuffer(65536);
             }
-
-            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, prevVbo);
             return true;
         } catch (Throwable t) {
             RenderPulsePlatform.LOGGER.warn("PersistentRingBuffer initialization error, falling back to STREAM_DRAW: {}", t.getMessage());
             persistentActive = false;
             mappedBytes = null;
             mappedFloats = null;
+            if (bufferId != 0) {
+                GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+                GlStateManager._glDeleteBuffers(bufferId);
+                bufferId = GlStateManager._glGenBuffers();
+            }
             if (bufferId != 0 && fallbackBuf == null) {
                 fallbackBuf = BufferUtils.createFloatBuffer(65536);
             }
             return bufferId != 0;
+        } finally {
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, prevVbo);
         }
     }
 
@@ -106,6 +113,7 @@ public final class PersistentRingBuffer {
         currentSlot = (currentSlot + 1) % SLOTS;
         slotCursorBytes = 0;
         frameWrotePersistent = false;
+        lastWriteBufferId = bufferId;
 
         if (persistentActive && fences[currentSlot] != 0L) {
             GL32.glClientWaitSync(fences[currentSlot], GL32.GL_SYNC_FLUSH_COMMANDS_BIT, 1_000_000_000L);
@@ -128,7 +136,22 @@ public final class PersistentRingBuffer {
             mappedFloats.put(src, 0, floatCount);
             slotCursorBytes = alignedCursor + byteLen;
             frameWrotePersistent = true;
+            lastWriteBufferId = bufferId;
             return byteOffset;
+        }
+
+        // Never call glBufferData on an immutable glBufferStorage buffer; use a separate mutable overflow VBO.
+        int targetVbo;
+        if (persistentActive) {
+            if (overflowBufferId == 0) {
+                overflowBufferId = GlStateManager._glGenBuffers();
+                if (overflowBufferId == 0) {
+                    return -1L;
+                }
+            }
+            targetVbo = overflowBufferId;
+        } else {
+            targetVbo = bufferId;
         }
 
         if (fallbackBuf == null || fallbackBuf.capacity() < floatCount) {
@@ -139,8 +162,9 @@ public final class PersistentRingBuffer {
         fallbackBuf.put(src, 0, floatCount);
         fallbackBuf.flip();
 
-        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, bufferId);
+        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, targetVbo);
         GL15.glBufferData(GL15.GL_ARRAY_BUFFER, fallbackBuf, GL15.GL_STREAM_DRAW);
+        lastWriteBufferId = targetVbo;
         return 0L;
     }
 
@@ -156,6 +180,10 @@ public final class PersistentRingBuffer {
 
     public int getBufferId() {
         return bufferId;
+    }
+
+    public int getLastWriteBufferId() {
+        return lastWriteBufferId != 0 ? lastWriteBufferId : bufferId;
     }
 
     public boolean isPersistentActive() {
@@ -179,6 +207,11 @@ public final class PersistentRingBuffer {
             GlStateManager._glDeleteBuffers(bufferId);
             bufferId = 0;
         }
+        if (overflowBufferId != 0) {
+            GlStateManager._glDeleteBuffers(overflowBufferId);
+            overflowBufferId = 0;
+        }
+        lastWriteBufferId = 0;
         mappedBytes = null;
         mappedFloats = null;
         fallbackBuf = null;

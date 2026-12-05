@@ -16,6 +16,7 @@ public final class LightColorCache {
 
     private static final Long2IntOpenHashMap CACHE = new Long2IntOpenHashMap(4096);
     private static boolean querying = false;
+    private static Object lastLevel = null;
 
     static {
         CACHE.defaultReturnValue(Integer.MIN_VALUE);
@@ -30,7 +31,10 @@ public final class LightColorCache {
     }
 
     public static void clear() {
-        RenderSystem.recordRenderCall(CACHE::clear);
+        RenderSystem.recordRenderCall(() -> {
+            CACHE.clear();
+            lastLevel = null;
+        });
     }
 
     public static int getOrBypass(BlockAndTintGetter level, BlockPos pos) {
@@ -43,6 +47,13 @@ public final class LightColorCache {
         }
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || level != mc.level) {
+            return Integer.MIN_VALUE;
+        }
+        if (mc.level != lastLevel) {
+            CACHE.clear();
+            lastLevel = mc.level;
+        }
+        if (ModCompatRules.isShipyardBlockCoords(pos.getX(), pos.getZ())) {
             return Integer.MIN_VALUE;
         }
 

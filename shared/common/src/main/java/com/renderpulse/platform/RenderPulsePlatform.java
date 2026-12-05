@@ -12,7 +12,7 @@ import java.util.function.Predicate;
 public final class RenderPulsePlatform {
 
     public static final String MOD_ID = "renderpulse";
-    public static final String VERSION = "3.0.4";
+    public static final String VERSION = "3.0.5";
     public static final Logger LOGGER = LogUtils.getLogger();
 
     private static String loaderName = "unknown";
@@ -113,8 +113,16 @@ public final class RenderPulsePlatform {
                 physicsSubworldMod = "aeronautics";
             } else if (isModLoaded("create_aeronautics")) {
                 physicsSubworldMod = "create_aeronautics";
+            } else if (isModLoaded("aeronautics_bundled")) {
+                physicsSubworldMod = "aeronautics_bundled";
             } else if (isModLoaded("simulated")) {
                 physicsSubworldMod = "simulated";
+            } else if (isModLoaded("sable")) {
+                physicsSubworldMod = "sable";
+            } else if (isModLoaded("offroad")) {
+                physicsSubworldMod = "offroad";
+            } else if (isModLoaded("landlord")) {
+                physicsSubworldMod = "landlord";
             } else {
                 physicsSubworldMod = null;
             }

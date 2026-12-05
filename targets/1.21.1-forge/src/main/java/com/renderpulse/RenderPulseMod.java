@@ -1,6 +1,8 @@
 package com.renderpulse;
 
+import com.renderpulse.client.BerCullingHelper;
 import com.renderpulse.client.LightColorCache;
+import com.renderpulse.client.RenderPulseBenchmark;
 import com.renderpulse.client.RenderPulseCommands;
 import com.renderpulse.client.RenderPulseHud;
 import com.renderpulse.client.RenderPulseScreen;
@@ -67,6 +69,8 @@ public class RenderPulseMod {
         modBus.addListener((ModConfigEvent.Reloading e) -> {
             if (e.getConfig().getSpec() == ForgeConfigBridge.CLIENT_SPEC) {
                 ForgeConfigBridge.syncFromSpec();
+                BerCullingHelper.invalidateCache();
+                GpuHudCache.invalidate();
             }
         });
         modBus.addListener((RegisterKeyMappingsEvent e) -> {
@@ -103,12 +107,13 @@ public class RenderPulseMod {
                 HiZOcclusionCuller.onAfterBlockEntitiesStage();
             }
         });
-        bus.addListener(EventPriority.LOWEST, (RenderLevelStageEvent e) -> {
-            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
+        bus.addListener((RenderLevelStageEvent e) -> {
+            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
                 BerMeshCacheManager.onRenderLevelStageTranslucent(e.getCamera(), e.getPoseStack(), e.getProjectionMatrix());
             }
         });
         bus.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
+            RenderPulseBenchmark.onLoggingOut();
             BerMeshCacheManager.onLoggingOut();
             InstancedBerRenderer.onLoggingOut();
             HiZOcclusionCuller.onLoggingOut();

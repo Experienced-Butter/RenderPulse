@@ -191,6 +191,7 @@ public final class ForgeConfigBridge {
         RenderPulseConfigData.defaultEntityMaxDistance = CLIENT.defaultEntityMaxDistance.get();
         RenderPulseConfigData.upscaleMode = CLIENT.upscaleMode.get();
         RenderPulseConfigData.upscaleSharpness = CLIENT.upscaleSharpness.get();
+        RenderPulseConfigData.reconcilePresetAndMaster();
     }
 
     public static void saveToSpec() {

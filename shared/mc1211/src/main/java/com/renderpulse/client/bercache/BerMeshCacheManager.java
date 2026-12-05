@@ -212,6 +212,7 @@ public final class BerMeshCacheManager {
     }
 
     public static void onFrameStart() {
+        ShadowBerCacheBridge.resetShadowPassActive();
         ClientLevel curLevel = Minecraft.getInstance().level;
         boolean shaderNow = OculusCompat.isShaderPackInUse();
         if (shaderNow != lastShaderActive || curLevel != lastLevel) {
@@ -393,7 +394,7 @@ public final class BerMeshCacheManager {
             return null;
         }
         CachedBerSection sec = SECTIONS.get(rec.sectionKey);
-        if (sec == null || sec.getCompiledVbos().isEmpty()) {
+        if (sec == null || sec.getCompiledVbos().isEmpty() || !sec.isCompiled(posLong)) {
             return null;
         }
         return sec;
@@ -451,15 +452,23 @@ public final class BerMeshCacheManager {
             }
             if (GlStateManager._getInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM) != prevProgram) {
                 glDirty = true;
+                ShaderInstance activeShader = RenderSystem.getShader();
+                if (activeShader != null) {
+                    activeShader.clear();
+                }
                 GlStateManager._glUseProgram(prevProgram);
             }
             if (glDirty) {
                 BufferUploader.reset();
             }
-            CAPTURE_POSE.popPose();
+            while (!CAPTURE_POSE.clear()) {
+                CAPTURE_POSE.popPose();
+            }
             capturing = false;
         }
     }
+
+    private static int validationCursor = 0;
 
     public static void onRenderLevelStageOpaque(Camera camera, Matrix4f baseView, Matrix4f projectionMatrix) {
         FRAME_ACTIVE_SECTIONS.clear();
@@ -480,18 +489,47 @@ public final class BerMeshCacheManager {
                 && !FrameBudgetTracker.hadClientTickThisFrame()
                 && !FrameBudgetTracker.isHeavyFrame()) ? 8 : 0;
 
-        for (CachedBerSection sec : SECTIONS.values()) {
+        int totalSections = SECTIONS.size();
+        int startIdx = (validationsLeft > 0 && totalSections > 0) ? (validationCursor % totalSections) : 0;
+        int endIdx = startIdx + validationsLeft;
+        int idx = 0;
+        LongArrayList emptySectionKeys = null;
+        for (it.unimi.dsi.fastutil.longs.Long2ObjectMap.Entry<CachedBerSection> entry : SECTIONS.long2ObjectEntrySet()) {
+            CachedBerSection sec = entry.getValue();
             if (validationsLeft > 0 && !sec.isEmpty()) {
-                validationsLeft--;
-                LongArrayList evicted = sec.validateEntries(level);
-                if (evicted != null) {
-                    for (int i = 0; i < evicted.size(); i++) {
-                        PROBES.remove(evicted.getLong(i));
+                boolean inWindow = (idx >= startIdx && idx < endIdx)
+                        || (endIdx > totalSections && idx < (endIdx - totalSections));
+                if (inWindow) {
+                    validationsLeft--;
+                    LongArrayList evicted = sec.validateEntries(level);
+                    if (evicted != null) {
+                        for (int i = 0; i < evicted.size(); i++) {
+                            PROBES.remove(evicted.getLong(i));
+                        }
                     }
                 }
             }
-            if (sec.lastActiveFrame == currentFrame && !sec.isEmpty()) {
+            idx++;
+            if (sec.isEmpty()) {
+                if (emptySectionKeys == null) {
+                    emptySectionKeys = new LongArrayList(4);
+                }
+                emptySectionKeys.add(entry.getLongKey());
+            } else if (sec.lastActiveFrame == currentFrame) {
                 activeSections.add(sec);
+            }
+        }
+        if (totalSections > 0 && ((currentFrame % 15L == 0L)
+                && !FrameBudgetTracker.hadClientTickThisFrame()
+                && !FrameBudgetTracker.isHeavyFrame())) {
+            validationCursor = (startIdx + 8) % Math.max(1, totalSections);
+        }
+        if (emptySectionKeys != null) {
+            for (int i = 0; i < emptySectionKeys.size(); i++) {
+                CachedBerSection dead = SECTIONS.remove(emptySectionKeys.getLong(i));
+                if (dead != null) {
+                    dead.destroy();
+                }
             }
         }
 
@@ -503,21 +541,29 @@ public final class BerMeshCacheManager {
         int rebuildsLeft = FrameBudgetTracker.isHeavyFrame() ? MAX_REBUILDS_HEAVY_FRAME : MAX_REBUILDS_PER_FRAME;
         long rebuildStartNs = System.nanoTime();
         boolean formatMismatch = false;
-        for (int i = 0; i < activeSections.size(); i++) {
-            CachedBerSection sec = activeSections.get(i);
-            if (!sec.isReadyForRebuild(currentFrame)) {
-                continue;
+        try {
+            for (int i = 0; i < activeSections.size(); i++) {
+                CachedBerSection sec = activeSections.get(i);
+                if (!sec.isReadyForRebuild(currentFrame)) {
+                    continue;
+                }
+                boolean urgentRemoval = sec.hasRemovalDirty();
+                if (!urgentRemoval && (rebuildsLeft <= 0 || (System.nanoTime() - rebuildStartNs) >= MAX_REBUILD_BUDGET_NS)) {
+                    continue;
+                }
+                rebuildsLeft--;
+                CachedBerSection.RebuildStatus status = sec.rebuildIfDirty();
+                if (status == CachedBerSection.RebuildStatus.FORMAT_MISMATCH) {
+                    formatMismatch = true;
+                    break;
+                }
             }
-            boolean urgentRemoval = sec.hasRemovalDirty();
-            if (!urgentRemoval && (rebuildsLeft <= 0 || (System.nanoTime() - rebuildStartNs) >= MAX_REBUILD_BUDGET_NS)) {
-                continue;
-            }
-            rebuildsLeft--;
-            CachedBerSection.RebuildStatus status = sec.rebuildIfDirty();
-            if (status == CachedBerSection.RebuildStatus.FORMAT_MISMATCH) {
-                formatMismatch = true;
-                break;
-            }
+        } catch (Throwable t) {
+            RenderPulsePlatform.LOGGER.error("BER GPU Mesh Cache rebuild failed; disabling cache.", t);
+            disabledOnError = true;
+            invalidateAll();
+            publishTelemetry(0, 0);
+            return;
         }
 
         if (formatMismatch) {
@@ -576,6 +622,7 @@ public final class BerMeshCacheManager {
                 Matrix4f mv = new Matrix4f();
         int drawCalls = 0;
         int prevDrawFbo = GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        int prevReadFbo = GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
 
         try {
             BufferUploader.reset();
@@ -616,8 +663,15 @@ public final class BerMeshCacheManager {
             disabledOnError = true;
             invalidateAll();
         } finally {
-            if (GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING) != prevDrawFbo) {
-                GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, prevDrawFbo);
+            int curDraw = GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            int curRead = GlStateManager._getInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
+            if (curDraw != prevDrawFbo || curRead != prevReadFbo) {
+                if (prevDrawFbo == prevReadFbo) {
+                    GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, prevDrawFbo);
+                } else {
+                    GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
+                    GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
+                }
             }
             BufferUploader.reset();
         }
@@ -733,8 +787,7 @@ public final class BerMeshCacheManager {
                 || be instanceof ConduitBlockEntity) {
             return true;
         }
-        if (be instanceof ChestBlockEntity chest && chest.getOpenNess(partialTick) > 0.001f) return true;
-        if (be instanceof EnderChestBlockEntity ender && ender.getOpenNess(partialTick) > 0.001f) return true;
+        if (be instanceof net.minecraft.world.level.block.entity.LidBlockEntity lid && lid.getOpenNess(partialTick) > 0.001f) return true;
         if (be instanceof ShulkerBoxBlockEntity shulker && shulker.getProgress(partialTick) > 0.001f) return true;
         if (be instanceof BellBlockEntity bell && bell.shaking) return true;
         if (be instanceof SkullBlockEntity) {
